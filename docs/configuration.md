@@ -31,7 +31,6 @@ setup") shows how to keep local commands off it.
 | `PGLITE_DIR` | `DATA_DIR/pg` | Folder for PGlite's files |
 | `BETTER_AUTH_SECRET` | None. A local run can generate one (see below the table) | Signs the account session cookies. Set it in production. Unset, DOCKET uses `SESSION_SECRET`, then Better Auth's own `AUTH_SECRET` or `BETTER_AUTH_SECRETS` |
 | `BETTER_AUTH_URL` | Unset: taken from each request | The website's address in production |
-| `JOB_CAP` | `50` | Job records kept per account. Past it, DOCKET deletes the oldest done and failed jobs |
 | `LEASE_SECONDS` | `120` | `redis` driver only: seconds that a printer can hold a job without confirming it. Then the job goes back to the queue |
 | `DEVICE_TOKEN` | `dev-token`. None on Vercel or in a production build | Lets the laptop agents fetch jobs and send ticks (`/tick`) as a printer |
 | `OWNER_ID` | `default` | The account that `DEVICE_TOKEN` acts for. Set it to your local account id |

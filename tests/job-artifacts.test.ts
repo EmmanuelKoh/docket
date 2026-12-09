@@ -28,15 +28,13 @@ import {
   fetchStub,
 } from './helpers/fake-hosted';
 
-// Hosted env before config.js loads; JOB_CAP 1 so one new job trims every
-// finished one. PRINT_WIDTH and FONT_DIR at their defaults, as
+// Hosted env before config.js loads. PRINT_WIDTH and FONT_DIR at their defaults, as
 // tests/golden-escpos.test.ts does, so a developer's .env cannot change
 // what renders.
 await vi.hoisted(async () => {
   const { HOSTED_ENV } = await import('./helpers/fake-hosted');
   Object.assign(process.env, HOSTED_ENV, {
     DATA_DIR: `${process.env.DATA_DIR}/job-artifacts`,
-    JOB_CAP: '1',
     PRINT_WIDTH: '',
     FONT_DIR: '',
   });
@@ -198,71 +196,6 @@ describe('job artifacts by key', () => {
     } finally {
       process.env.BLOB_READ_WRITE_TOKEN = BLOB_TOKEN;
     }
-  });
-
-  it('trim deletes the artifacts of keyed and legacy rows', async () => {
-    const o = owner();
-    const t = Date.now();
-    const legacyPng = await legacyBlob(
-      `jobs/${o}/old-1.png`,
-      new Uint8Array([1]),
-    );
-    const legacyBin = await legacyBlob(`jobs/${o}/old-1.bin`, BYTES);
-    const legacyData = await legacyBlob(
-      `jobs/${o}/old-1.data.json`,
-      new Uint8Array([2]),
-    );
-    await insertRow({
-      ownerId: o,
-      id: 'old-1',
-      status: 'done',
-      createdAt: new Date(t - 3 * 3600_000),
-      pngUrl: legacyPng.url,
-      bytesUrl: legacyBin.url,
-      dataUrl: legacyData.url,
-    });
-    const keyedPng = await fakePut(`jobs/${o}/old-2.png`, new Uint8Array([3]), {
-      addRandomSuffix: true,
-    });
-    const keyedBin = await fakePut(`jobs/${o}/old-2.bin`, BYTES, {
-      addRandomSuffix: true,
-    });
-    // Keys only, as rows will be once a later migration retires *_url.
-    await insertRow({
-      ownerId: o,
-      id: 'old-2',
-      status: 'failed',
-      createdAt: new Date(t - 2 * 3600_000),
-      pngKey: keyedPng.pathname,
-      bytesKey: keyedBin.pathname,
-    });
-
-    const from = calls.length;
-    const { id } = await createRawJob(o, {
-      name: 'new',
-      source: 'test',
-      bytes: BYTES,
-      png: Buffer.from('png'),
-      width: 576,
-      height: 1,
-    });
-
-    const deleted = [
-      legacyPng.pathname,
-      legacyBin.pathname,
-      legacyData.pathname,
-      keyedPng.pathname,
-      keyedBin.pathname,
-    ];
-    const dels = calls
-      .slice(from)
-      .filter((c) => c.op === 'del')
-      .map((c) => c.key);
-    expect(dels.sort()).toEqual([...deleted].sort());
-    for (const k of deleted) expect(blobs.has(k), k).toBe(false);
-    expect(await rowOf(o, 'old-1')).toBeUndefined();
-    expect(await rowOf(o, 'old-2')).toBeUndefined();
-    expect((await rowOf(o, id)).bytesKey).toBeTruthy();
   });
 
   it("listJobs gives each row its PNG's public URL: the one Blob issued, else the key's", async () => {

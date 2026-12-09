@@ -18,7 +18,6 @@ export const PRINTER_IP   = process.env.PRINTER_IP   || '';
 export const PRINTER_PORT = parseInt(process.env.PRINTER_PORT, 10) || 9100;
 export const PRINT_WIDTH  = parseInt(process.env.PRINT_WIDTH, 10)  || 576;
 export const FONT_DIR     = process.env.FONT_DIR     || BUNDLED_FONT_DIR;
-export const JOB_CAP      = parseInt(process.env.JOB_CAP, 10)      || 50;
 
 // The deploy, as the short commit hash Vercel sets (empty locally). Slip
 // preview URLs carry it, so a deploy that changes rendering refreshes them.

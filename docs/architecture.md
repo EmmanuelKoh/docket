@@ -303,8 +303,8 @@ One row per job in the Postgres `job` table (`db/schema.js`), keyed by
   describes the bytes and never changes them. `encoder` names the framing
   (`render-core/1`, `tape-renderer/1`) and changes only when the framing
   does.
-- `status`: `queued`, `inflight`, `done` or `canceled`. Lists and the trim
-  also accept `failed`, but nothing sets it on its own: the firmware nacks
+- `status`: `queued`, `inflight`, `done` or `canceled`. Lists also accept
+  `failed`, but nothing sets it on its own: the firmware nacks
   on paper-out too, which a refill fixes.
 - `template` and `data`: the inputs. Hosted, `data` over 32KB of JSON
   moves to an artifact.
@@ -323,8 +323,7 @@ There are two ways into the queue, both in `lib/job-store.js`:
   stores bytes the caller rendered. `jobs.createRaw` uses it.
 
 Both store the artifacts, insert the row and enqueue the id. `/next` sends
-stored bytes and never renders. Past `JOB_CAP` records per owner, the
-oldest done and failed jobs are trimmed with their artifacts.
+stored bytes and never renders. Job records and their artifacts are kept.
 
 ```
 jobs.create, jobs.reprint,      createJob: render     storeJob: artifacts put,

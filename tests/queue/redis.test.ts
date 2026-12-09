@@ -108,7 +108,7 @@ describe('redis queue', () => {
     expect(leased(o)).toEqual(['job-2']);
   });
 
-  it('counts attempts per id in one hash, lists them, and forgets trimmed ids', async () => {
+  it('counts attempts per id in one hash and lists them', async () => {
     const q = await getQueue();
     const o = owner();
     expect(await q.attempts(o)).toEqual({});
@@ -120,12 +120,6 @@ describe('redis queue', () => {
       'job-1',
       'job-2',
     ]);
-
-    await q.forget(o, ['job-1', 'job-9']);
-    expect(await q.attempts(o)).toEqual({ 'job-2': 1 });
-    const sent = calls.length;
-    await q.forget(o, []); // nothing trimmed: no command
-    expect(calls.length).toBe(sent);
   });
 
   it('withdraw on a leased id returns leased and keeps the lease', async () => {

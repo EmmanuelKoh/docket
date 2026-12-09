@@ -1,10 +1,9 @@
 // tests/job-attempts.test.ts — stuck jobs on the local queue (the
 // Postgres driver, attempts and back-of-line places in the json state
-// store): a job nacked 3 times waits behind later jobs, a Requeue or a
-// cancel clears its place, and a trimmed record drops its count. Then the
-// views: jobs.list with attempts, the Queue view model (print order: a
-// stuck job behind the jobs queued before its failure, ahead of those
-// queued since; "N failed attempts"), the trim order on tied created_at,
+// store): a job nacked 3 times waits behind later jobs, and a Requeue or
+// a cancel clears its place. Then the views: jobs.list with attempts, the
+// Queue view model (print order: a stuck job behind the jobs queued
+// before its failure, ahead of those queued since; "N failed attempts")
 // and the shared wording. The hosted queue's side is in
 // tests/device-service.test.ts and tests/queue/redis.test.ts.
 
@@ -26,10 +25,8 @@ import {
 import { getQueue } from '@/lib/queue/index.js';
 import { getState } from '@/lib/state-store.js';
 
-// JOB_CAP 3 so a few jobs exercise the trim.
 vi.hoisted(() => {
   process.env.DATA_DIR = `${process.env.DATA_DIR}/job-attempts`;
-  process.env.JOB_CAP = '3';
 });
 
 beforeAll(() => {
@@ -114,21 +111,6 @@ describe('a job that keeps failing, local queue', () => {
     // The count stays with the record, for History.
     expect((await queueAttempts(o))[a]).toBe(4);
   });
-
-  it('drops the count when the record is trimmed', async () => {
-    const o = owner();
-    const a = (await createRawJob(o.id, raw('a'))).id;
-    expect(await served(o)).toBe(a);
-    await nackIt(o, a);
-    expect(await served(o)).toBe(a);
-    await ack(o.device, `${o.id}~${a}`);
-    expect(await queueAttempts(o)).toEqual({ [a]: 1 });
-
-    // JOB_CAP 3: the 4th job trims the oldest done record, a.
-    for (const name of ['b', 'c', 'd']) await createRawJob(o.id, raw(name));
-    expect(await getJob(o.id, a)).toBeNull();
-    expect(await queueAttempts(o)).toEqual({});
-  });
 });
 
 async function queueAttempts(o: Owner) {
@@ -204,27 +186,6 @@ describe('views', () => {
       order.mockRestore();
     }
     expect(await jobsOrder(o.user)).toEqual({ ids: [] });
-  });
-
-  it('trims the oldest finished record first, by sequence when created_at ties (job-9 before job-10)', async () => {
-    const o = owner();
-    const db = await getDb();
-    const at = new Date(Date.now() - 60_000);
-    // Written job-10 first, so neither storage order nor text order
-    // picks job-9.
-    for (const id of ['job-10', 'job-9', 'job-8']) {
-      await db.insert(job).values({
-        ownerId: o.id,
-        id,
-        status: id === 'job-8' ? 'queued' : 'done',
-        createdAt: at,
-        bytes: Buffer.from([0x1b, 0x40]).toString('base64'),
-      });
-    }
-    // JOB_CAP 3: the 4th record trims one finished record.
-    await createRawJob(o.id, raw('new'));
-    expect(await getJob(o.id, 'job-9')).toBeNull();
-    expect(await getJob(o.id, 'job-10')).not.toBeNull();
   });
 
   it('words the count for Queue and History', () => {

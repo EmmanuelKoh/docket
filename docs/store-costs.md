@@ -248,8 +248,7 @@ Each /nack counts one in a per-owner hash (rp:{owner}:jobs:attempts, one
 HINCRBY); from the third the job waits at the back of the queue. The Queue
 and History pages read the hash with one HGETALL (the Studio's print
 follower does not ask for attempts), and only when a listed job was ever
-claimed, so an empty or untouched queue costs nothing extra;
-a trim that deletes records sends one HDEL. While a job waits at the back,
+claimed, so an empty or untouched queue costs nothing extra. While a job waits at the back,
 each Queue read also sends one LRANGE for the queue's real order, so the
 page lists the job where it will print. No other Queue read needs it.
 
