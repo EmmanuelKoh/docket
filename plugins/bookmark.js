@@ -45,6 +45,9 @@
 // Generate is four to six calls, and up to eight when a revision has to
 // be mended.
 //
+// The front carries the title and the author over the artwork. The back
+// carries the word and the artwork again.
+//
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
 // down at the head of the strip so both faces read upright from the fold.
@@ -203,25 +206,48 @@ const Verdict = z.object({
 
 // ---- the print's data ----
 
+// A face, in dots from its top (the fold) and its outer edge. The artwork's
+// field is ART_W by ART_H (plugins/bookmark-draw.js) and starts EDGE from
+// the edge; the text and the rules keep to the same two edges. The template
+// (scripts/build-bookmark-template.mjs) is laid out from these numbers.
+export const FACE = {
+  rows: 1120, // 140 mm
+  edge: 4,
+  wide: 248,
+  rule: 52, // the rule at the head
+  text: 64, // where the title starts on the front, and the word on the back
+  foot: 961, // the rule at the foot
+  art: 640,
+  gap: 22, // the least room between the text and the artwork
+};
+
 // The largest serif size at which the title sets in the room above the
-// artwork: the longest word within the face, and the lines within 150
-// dots. Widths are estimates (capitals and lowercase of DejaVu Serif), kept
-// wide so the real setting never runs over.
-function titleSize(title) {
+// artwork, and the lines it takes: the longest word within the face, and
+// the lines within 150 dots. Widths are estimates (capitals and lowercase
+// of DejaVu Serif), kept wide so the real setting never runs over.
+function titleFit(title) {
   const width = (s, size) => [...s].reduce((sum, ch) => sum + (ch === ' ' ? 0.32 : /[A-Z0-9]/.test(ch) ? 0.76 : 0.62) * size, 0);
   const words = title.split(/\s+/).filter(Boolean);
-  for (const size of [44, 41, 37, 33, 30, 27, 24, 21]) {
-    if (words.some(w => width(w, size) > 256)) continue;
+  const linesAt = (size) => {
     let lines = 1;
     let used = 0;
     for (const w of words) {
       const next = used ? used + width(` ${w}`, size) : width(w, size);
-      if (next > 256) { lines += 1; used = width(w, size); } else used = next;
+      if (next > FACE.wide) { lines += 1; used = width(w, size); } else used = next;
     }
-    if (lines * size * 1.16 <= 150) return size;
+    return lines;
+  };
+  for (const size of [44, 41, 37, 33, 30, 27, 24, 21]) {
+    if (words.some(w => width(w, size) > FACE.wide)) continue;
+    if (linesAt(size) * size * 1.16 <= 150) return { size, lines: linesAt(size) };
   }
-  return 19;
+  return { size: 19, lines: linesAt(19) };
 }
+
+// Where the artwork starts on a face whose text ends at `end`: centred in
+// the room between the text and the rule at the foot, never closer to the
+// text than FACE.gap, and never over the rule.
+const artTop = end => Math.round(Math.min(FACE.foot - FACE.art - 12, end + Math.max(FACE.gap, (FACE.foot - end - FACE.art) / 2)));
 
 // A code for the title, printed small: the initials of its main words, or
 // the start of a one-word title.
@@ -233,18 +259,41 @@ export function shortOf(title) {
 
 const wordOf = s => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 18) || 'READING';
 
+// The author as the front sets it: one or two lines under the title.
+const authorLine = author => {
+  const name = String(author ?? '').trim();
+  return name.length > 56 ? `${name.slice(0, 55).trimEnd()}…` : name;
+};
+
 // The template's data for a piece: `front` and `back` are fields of dots.
-export function bookmarkData({ title, word, number, front, back }) {
+// `front_top` and `back_top` place the artwork on each face, by rows from
+// the top of the strip and of the back: the text above it has no fixed
+// height, and the artwork sits in the middle of the room left. `n` numbers
+// the book; the template no longer prints it, and a stored copy of an
+// older template still does.
+export function bookmarkData({ title, author, word, number, front, back }) {
   const concept = wordOf(word);
+  const fit = titleFit(title);
+  const name = authorLine(author);
+  // The author's lines at 16 px, counted short so the block is never
+  // taken for smaller than it sets.
+  const nameLines = name ? Math.min(2, Math.ceil(name.length / 25)) : 0;
+  const conceptSize = concept.length > 13 ? 21 : 24;
+  const frontEnd = FACE.text + fit.lines * fit.size * 1.16 + (nameLines ? 9 + nameLines * 16 * 1.2 : 0);
+  const backEnd = FACE.text + conceptSize * 1.2;
   return {
     n: String(number).padStart(2, '0'),
     short: shortOf(title),
     concept,
-    concept_size: concept.length > 13 ? 21 : 24,
+    concept_size: conceptSize,
     title: escapeHtml(title),
-    title_size: titleSize(title),
+    title_size: fit.size,
+    author: escapeHtml(name),
     front_art: toPng(turned(front)),
     back_art: toPng(back),
+    // the front is printed upside down at the head of the strip
+    front_top: FACE.rows - (artTop(frontEnd) + FACE.art),
+    back_top: artTop(backEnd),
   };
 }
 
@@ -252,6 +301,7 @@ export function bookmarkData({ title, word, number, front, back }) {
 // of a calm sea, and one line that will not lie level with them.
 export const sample = {
   title: 'Moby-Dick',
+  author: 'Herman Melville',
   word: 'PURSUIT',
   number: 1,
   program: `var horizon = 150;
@@ -544,6 +594,7 @@ export async function prepare({ config, state, ctx, resume }) {
       key,
       book,
       title: set.title,
+      author: set.author,
       number: prior ? prior.number : count + 1,
       run: prior ? (prior.run ?? 1) + 1 : 1,
       stage: 'write',
@@ -581,7 +632,7 @@ export async function prepare({ config, state, ctx, resume }) {
 
   const show = byId(cur, cur.best) ?? cur.pieces.find(drawn);
   const data = show
-    ? bookmarkData({ title: set.title, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
+    ? bookmarkData({ title: set.title, author: set.author, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
     : undefined;
   const note = noteOf(cur);
   if (cur.stage === 'done') {
@@ -593,6 +644,7 @@ export async function prepare({ config, state, ctx, resume }) {
       key,
       book,
       title: set.title,
+      author: set.author,
       number: cur.number,
       run: cur.run,
       stage: 'done',
@@ -660,7 +712,7 @@ export async function choose({ state, ctx, choice }) {
   const piece = from?.pieces.find(p => p.id === id && drawn(p));
   if (!piece) throw new Error('That version is not there. Generate again.');
   if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
-  const data = bookmarkData({ title: cur.title, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
+  const data = bookmarkData({ title: cur.title, author: cur.author, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
   return { state: { ...state, current: { ...cur, shown: `${from.run}.${piece.id}` } }, data };
 }
 

@@ -308,8 +308,24 @@ The three directions and the kept piece of two trials:
 
 ### The print
 
+The front of the bookmark has the title and the author above the artwork.
+The back has the word, the artwork again and the title at the foot. On
+each face the artwork is in the middle of the space below the text. A
+short code for the title is on the tab.
+
+![The front and the back of four bookmarks, side by side. Each front has the title and the author above the artwork. Each back has one word above the artwork and the title at the foot](images/bookmark-faces.jpg)
+
 The plugin prints with the Folded Bookmark template. Generate stores the
 design as the sample data of that template.
+
+An update of DOCKET does not change a template that your account already
+has. To get a new version of the template:
+
+1. Open `reference/bookmark-templates.json` and copy the text of
+   `template`.
+2. Open Folded Bookmark in the Studio.
+3. Replace the template with the text that you copied.
+4. Save.
 
 The strip is 300 mm long. Only its left half is printed. To make the
 bookmark:
