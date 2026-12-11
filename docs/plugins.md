@@ -210,7 +210,10 @@ Generate again for a different piece.
 ### Versions
 
 The Versions plate keeps each direction and each revision that the
-plugin drew. A new Generate replaces them.
+plugin drew. It keeps the versions of the last three Generates for the
+same book, with the newest first. Each set has the number of its
+Generate. A book is its title and its author. A different book starts a
+new list.
 
 - Chosen: the direction that the art director chose.
 - Kept: the version that the art director kept at the end.
@@ -219,9 +222,10 @@ plugin drew. A new Generate replaces them.
 Select a version to show it. The art director's last objection stays
 below the versions.
 
-![The Bookmark slip page with the Versions plate: three directions and two revisions as small pieces of paper, with Chosen under the second direction and Kept, Shown under the second revision](images/bookmark-versions.jpg)
+![The Versions plate after two Generates for one book: two rows of five small pieces of paper, named Generate 2 and Generate 1, each with three directions and two revisions and the words Chosen, Kept or Shown under some of them](images/bookmark-versions.jpg)
 
-The picture is from a test with the trial programs, not from Gemini.
+The picture is from a test in which a script gave the same trial programs
+for each Generate, so the two sets are the same. Gemini did not make them.
 
 If you select Print while Generate works, the plugin prints the version
 that the preview shows at that time. Generate continues.

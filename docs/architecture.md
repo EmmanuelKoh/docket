@@ -455,7 +455,8 @@ exports:
     step.
   - Optionally, with `prepare`, the versions of what it prepared:
     `choices({ state })` returns `{ items, note? }`, each item
-    `{ id, label, status, image, shown }` with `image` a data: URL
+    `{ id, label, status, image, shown, group? }` with `image` a data:
+    URL and `group` the name of its set when there are several
     (`slips.get` answers it as `choices`), and
     `choose({ config, state, ctx, choice })` returns `{ state, data }` for
     the version to put on show (`slips.choose`).

@@ -304,6 +304,15 @@
     list-style: none;
   }
 
+  /* a set of versions under its engraved name, when there are several */
+  .sl-version-group > h3 {
+    margin: 14px 0 0;
+  }
+
+  .sl-version-group:first-of-type > h3 {
+    margin-top: 6px;
+  }
+
   .sl-version {
     display: grid;
     justify-items: start;

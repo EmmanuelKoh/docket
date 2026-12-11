@@ -31,7 +31,8 @@
 // it has doubts, the owner knows to generate again. Every direction and
 // revision that drew is kept as a version of the piece: the slip's page
 // lists them (choices) and the owner can put any one on show (choose),
-// whatever the art director preferred.
+// whatever the art director preferred. The versions of the last three
+// Generates for the same book stay.
 //
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
@@ -280,6 +281,7 @@ const settings = config => ({
 });
 
 const MAX_ROUNDS = 2; // revisions the art director may ask for
+const KEEP_RUNS = 3; // Generates of one book whose versions stay on the slip's page
 // Gemini's guide for its 3 series says to leave the temperature at 1: lower
 // values can make those models loop or do worse.
 const TEMPERATURE = 1;
@@ -295,6 +297,8 @@ const programOf = raw => text(raw?.program, MAX_PROGRAM + 200).replace(/^```[a-z
 const picture = piece => ({ mimeType: 'image/png', data: toPng(unpack(piece.bits), 2).split(',')[1] });
 const drawn = piece => Boolean(piece.bits);
 const waiting = piece => !piece.bits && !piece.failed;
+// What stays of a version when the work on it is over.
+const stored = ({ id, word, idea, program, bits }) => ({ id, word, idea, program, bits });
 
 // One LLM call, by the first of the slip's models the provider lets this
 // key use. A model it refuses (an id it does not know, or one the key has
@@ -478,27 +482,45 @@ function noteOf(cur) {
 // that drew; state.count numbers the books (a new piece for the same book
 // keeps its number). The data returned is the piece to show now: none
 // while nothing is drawn yet.
+//
+// A book is its title and author. Each Generate for a book is a run,
+// numbered from 1. A new run keeps the versions of the runs before it in
+// `past`, newest first, KEEP_RUNS runs in all; another book starts again.
+// A changed direction is the same book: it starts a new run and does not
+// take up a run left half done.
 export async function prepare({ config, state, ctx, resume }) {
   const set = settings(config);
   if (!set.title) throw new Error('Type a title in the settings and save.');
   const started = Date.now();
 
   const key = [set.title, set.author, set.direction].join('|').toLowerCase();
+  const book = [set.title, set.author].join('|').toLowerCase();
   const before = state.current?.key === key ? state.current : null;
+  // The work on this book so far, whatever direction it was given. Work
+  // from before runs were numbered is run 1 of the book in its key.
+  const bookOf = c => c.book ?? String(c.key ?? '').split('|').slice(0, 2).join('|');
+  const prior = state.current && bookOf(state.current) === book ? state.current : null;
   const count = Number.isInteger(state.count) ? state.count : 0;
   let cur;
   // Work left by an older version of this file has no ids: it starts over.
   if (resume && before?.stage && before.stage !== 'done' && before.pieces?.every(p => p.id)) {
     cur = structuredClone(before);
   } else {
+    const earlier = Array.isArray(prior?.pieces) && prior.pieces.every(p => p.id) ? prior.pieces.filter(drawn).map(stored) : [];
     cur = {
       key,
+      book,
       title: set.title,
-      number: before ? before.number : count + 1,
+      number: prior ? prior.number : count + 1,
+      run: prior ? (prior.run ?? 1) + 1 : 1,
       stage: 'write',
       pieces: [],
       rounds: 0,
-      ...(before?.word ? { last: { word: before.word, idea: before.idea ?? '' } } : {}),
+      past: [
+        ...(earlier.length ? [{ run: prior.run ?? 1, pieces: earlier, best: prior.best, picked: prior.picked }] : []),
+        ...(prior?.past ?? []),
+      ].slice(0, KEEP_RUNS - 1),
+      ...(prior?.word ? { last: { word: prior.word, idea: prior.idea ?? '' } } : {}),
     };
   }
   delete cur.slow;
@@ -534,16 +556,19 @@ export async function prepare({ config, state, ctx, resume }) {
     // look at each and put any of them on show (choices, choose).
     cur = {
       key,
+      book,
       title: set.title,
       number: cur.number,
+      run: cur.run,
       stage: 'done',
       word: piece.word,
       idea: piece.idea,
       verdict: cur.verdict ?? null,
-      pieces: cur.pieces.filter(drawn).map(({ id, word, idea, program, bits }) => ({ id, word, idea, program, bits })),
+      pieces: cur.pieces.filter(drawn).map(stored),
       best: cur.best,
       picked: cur.picked,
-      shown: cur.best,
+      shown: `${cur.run}.${cur.best}`,
+      past: cur.past ?? [],
     };
   }
   return {
@@ -554,22 +579,36 @@ export async function prepare({ config, state, ctx, resume }) {
   };
 }
 
+// The runs kept for the book, newest first: the one in hand, then the
+// earlier ones. A version's id is its run and its place in it: "2.r1".
+const runsOf = cur => [
+  { run: cur.run ?? 1, pieces: cur.pieces, best: cur.stage === 'done' ? cur.best : undefined, picked: cur.picked },
+  ...(cur.past ?? []),
+];
+
 // The versions of the piece, for the slip's page (slips.get): every
 // direction and revision that drew, as a picture, with the one the art
-// director chose first, the one it kept, and the one on show. `note` is its
-// last objection when it was not satisfied.
+// director chose first, the one it kept, and the one on show. When
+// earlier runs are kept too, each version names its run as its group.
+// `note` is the art director's last objection when it was not satisfied.
 export function choices({ state }) {
   const cur = state?.current;
   if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
   const done = cur.stage === 'done';
-  const shown = done ? cur.shown ?? cur.best : cur.best ?? cur.pieces.find(drawn)?.id;
-  const items = cur.pieces.filter(drawn).map(p => ({
-    id: p.id,
+  const run = cur.run ?? 1;
+  // On show: what the owner chose, else the piece the work has reached.
+  // A choice saved before runs were numbered is an id in this run.
+  const fallback = `${run}.${cur.best ?? cur.pieces.find(drawn)?.id}`;
+  const shown = done && cur.shown ? (String(cur.shown).includes('.') ? cur.shown : `${run}.${cur.shown}`) : fallback;
+  const runs = runsOf(cur).filter(r => r.pieces.some(drawn));
+  const items = runs.flatMap(r => r.pieces.filter(drawn).map(p => ({
+    id: `${r.run}.${p.id}`,
     label: `${p.id.startsWith('r') ? 'Revision' : 'Direction'} ${p.id.slice(1)}`,
-    status: done && p.id === cur.best ? 'Kept' : p.id === cur.picked ? 'Chosen' : '',
+    status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
     image: toPng(unpack(p.bits)),
-    shown: p.id === shown,
-  }));
+    shown: `${r.run}.${p.id}` === shown,
+    ...(runs.length > 1 ? { group: `Generate ${r.run}` } : {}),
+  })));
   const doubts = done && cur.verdict && !cur.verdict.good ? cur.verdict.weak : '';
   return { items, ...(doubts ? { note: `The art director's doubts: ${doubts}` } : {}) };
 }
@@ -578,11 +617,13 @@ export function choices({ state }) {
 // stored sample, so the preview shows it and Print prints it.
 export async function choose({ state, ctx, choice }) {
   const cur = state?.current;
-  const piece = Array.isArray(cur?.pieces) ? cur.pieces.find(p => p.id === choice && drawn(p)) : null;
+  const [run, id] = String(choice).split('.');
+  const from = Array.isArray(cur?.pieces) ? runsOf(cur).find(r => String(r.run) === run) : null;
+  const piece = from?.pieces.find(p => p.id === id && drawn(p));
   if (!piece) throw new Error('That version is not there. Generate again.');
   if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
   const data = bookmarkData({ title: cur.title, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
-  return { state: { ...state, current: { ...cur, shown: piece.id } }, data };
+  return { state: { ...state, current: { ...cur, shown: `${from.run}.${piece.id}` } }, data };
 }
 
 // Print: the template with its stored sample, which is the piece on show.
