@@ -25,6 +25,7 @@ export const ART_W = 248; // the artwork's field on a face, in dots (31 mm)
 export const ART_H = 640; // (80 mm)
 export const HEAD_H = 56; // the head's field is as wide and this tall (7 mm)
 export const MAX_PROGRAM = 12_000; // characters
+const MAX_UP = 480; // the most rows a sheet may have above its field
 const DRAW_MS = 8000;
 const MEMORY_MB = 64;
 const PAGE = 65_536; // bytes in a WebAssembly memory page
@@ -33,10 +34,13 @@ const SEED = 20261211; // rand() and noise() are the same at every run
 let engine; // the engine's modules, loaded at the first draw
 
 // Run a program for one face, on a field `h` rows tall. Returns the field
-// as one byte a dot, 1 for black. Throws an Error whose message says, for
-// the program's author, what went wrong.
-export async function draw(program, { back = false, ms = DRAW_MS, h = ART_H } = {}) {
+// as one byte a dot, 1 for black. With `up`, the sheet has that many rows
+// above the field (negative y for the program), and what returns is the
+// whole sheet, from its top row: the field starts `up` rows down. Throws
+// an Error whose message says, for the program's author, what went wrong.
+export async function draw(program, { back = false, ms = DRAW_MS, h = ART_H, up = 0 } = {}) {
   const source = String(program ?? '');
+  const rise = Math.min(Math.max(0, Math.round(Number(up) || 0)), MAX_UP);
   if (!source.trim()) throw new Error('The program is empty.');
   if (source.length > MAX_PROGRAM) throw new Error(`The program is longer than ${MAX_PROGRAM} characters.`);
 
@@ -75,14 +79,14 @@ export async function draw(program, { back = false, ms = DRAW_MS, h = ART_H } = 
   if (kit.error) throw fail(kit);
   const names = KIT_NAMES.join(', ');
   const result = vm.evalCode(
-    `(function () { var kit = makeKit(${ART_W}, ${h}, ${SEED}, ${back ? 'true' : 'false'}); (function (${names}) { "use strict";
+    `(function () { var kit = makeKit(${ART_W}, ${h}, ${SEED}, ${back ? 'true' : 'false'}, ${rise}); (function (${names}) { "use strict";
 ${source}
 }).apply(null, [${KIT_NAMES.map(n => `kit.api.${n}`).join(', ')}]); return kit.pack(); })()`,
     'program.js',
   );
   if (result.error) throw fail(result);
   const packed = vm.getString(result.value);
-  const dots = new Uint8Array(ART_W * h);
+  const dots = new Uint8Array(ART_W * (h + rise));
   for (let i = 0; i < packed.length && i * 4 < dots.length; i++) {
     const v = Number.parseInt(packed[i], 16);
     dots[i * 4] = (v >> 3) & 1;

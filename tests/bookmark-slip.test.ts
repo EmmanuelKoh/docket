@@ -113,6 +113,13 @@ const BLANK = 'dot(3, 3);';
 // Heads: each fills a part of the 56-row strip.
 const STRIP = 'rect(0, 30, W, H - 30); disc(60, 0, 20);';
 const BAND = 'rect(0, 0, 120, H); ink(false); line(0, 28, W, 28, 3);';
+// A piece with no beginning at its top edge: strands that come in over it.
+// RUNS is the same program with each strand started 300 rows higher, on
+// the same line.
+const STRANDS =
+  'for (var k = 0; k < 12; k++) { var x = 20 + k * 18; line(x, 0, 124, 600, 2); }';
+const RUNS =
+  'for (var k = 0; k < 12; k++) { var x = 20 + k * 18; line(x + (x - 124) / 2, -300, 124, 600, 2); }';
 
 const count = (dots: Uint8Array) => dots.reduce((n, d) => n + d, 0);
 const at = (dots: Uint8Array, x: number, y: number) => dots[y * ART_W + x];
@@ -230,6 +237,62 @@ describe('a drawing program', () => {
       ),
     ).toBe(0);
   });
+});
+
+describe('a taller sheet', () => {
+  it('gives a program rows above its field, and leaves the field as it was', async () => {
+    // every tool that goes over the whole field, and one that reads it
+    const ALL = `${LINES} ${MASS} ink(true); mask(function (x, y) { return x < 124; }); hatch(9, 0.7, 2); mask(); tone(function (x, y) { return 0.3; }, 3); if (get(10, 10)) disc(200, 40, 9);`;
+    for (const program of [LINES, MASS, DOTS, STRANDS, ALL]) {
+      const field = await draw(program);
+      const sheet = await draw(program, { up: 232 });
+      expect(sheet).toHaveLength(ART_W * (232 + ART_H));
+      expect(sheet.slice(232 * ART_W)).toEqual(field);
+    }
+    // these pieces stop at the field's edge: a strand that starts on the
+    // edge is one dot over it, and nothing is higher
+    expect(
+      count((await draw(STRANDS, { up: 232 })).slice(0, 231 * ART_W)),
+    ).toBe(0);
+
+    // a program that draws at negative y draws there: lines, shapes, and
+    // the tools that go over the whole sheet
+    const up = 100;
+    const above = async (program: string) =>
+      (await draw(program, { up })).slice(0, up * ART_W);
+    expect(count(await above('rect(0, -50, W, 10);'))).toBe(ART_W * 10);
+    expect(count(await above('disc(124, -50, 10);'))).toBeGreaterThan(280);
+    expect(
+      count(await above('fill([[0, -90], [W, -90], [124, -10]]);')),
+    ).toBeGreaterThan(8000);
+    expect(count(await above('line(0, -80, W, -20, 4);'))).toBeGreaterThan(800);
+    const toned = count(await above('tone(0.25, 2);'));
+    expect(toned / (up * ART_W)).toBeCloseTo(0.25, 1);
+    expect(count(await above('hatch(10, 0, 2);'))).toBeGreaterThan(4000);
+    expect(
+      count(
+        await above(
+          'mask(function (x, y) { return y < -60; }); rect(0, -100, W, 100);',
+        ),
+      ),
+    ).toBe(ART_W * 40);
+    // a strand started higher on the same line leaves the field nearly as
+    // it was, and passes through the rows above
+    const strands = await draw(STRANDS);
+    const run = await draw(RUNS, { up: 232 });
+    let differ = 0;
+    for (let i = 0; i < strands.length; i++) {
+      if (strands[i] !== run[232 * ART_W + i]) differ++;
+    }
+    expect(differ / count(strands)).toBeLessThan(0.1);
+    expect(count(run.slice(0, HEAD_H * ART_W))).toBeGreaterThan(400);
+
+    // the rows above are limited, and a strange number is none
+    expect(await draw(BLANK, { up: 100_000 })).toHaveLength(
+      ART_W * (480 + ART_H),
+    );
+    expect(await draw(BLANK, { up: -5 })).toHaveLength(ART_W * ART_H);
+  }, 60_000);
 });
 
 describe("the head's field", () => {
@@ -417,7 +480,7 @@ function llm({
   verdicts = [] as object[],
   revisions = [] as string[],
   directions = DIRECTIONS as object[],
-  heads = undefined as string[] | undefined,
+  heads = undefined as (string | object)[] | undefined,
 } = {}) {
   const left = {
     verdicts: [...verdicts],
@@ -427,8 +490,10 @@ function llm({
   generateObject.mockImplementation(async (req: Req) => {
     if (kind(req) === 'write') return { directions };
     if (kind(req) === 'verdict') return left.verdicts.shift();
-    if (kind(req) === 'head')
-      return { program: left.heads ? left.heads.shift() : STRIP };
+    if (kind(req) === 'head') {
+      const head = left.heads ? left.heads.shift() : STRIP;
+      return typeof head === 'string' ? { runs: false, program: head } : head;
+    }
     return { program: left.revisions.shift() };
   });
 }
@@ -1409,6 +1474,142 @@ describe('the bookmark module', () => {
     expect(steps.at(-1)?.data?.front_head).toBeUndefined();
   });
 
+  it('makes a head that runs on from the piece on a taller sheet, and checks that the piece is still there', async () => {
+    const strands = [
+      {
+        word: 'RAIN',
+        idea: 'Strands that come in over the top.',
+        program: STRANDS,
+      },
+      DIRECTIONS[1],
+      DIRECTIONS[2],
+    ];
+    llm({
+      directions: strands,
+      verdicts: [verdict(1, false), verdict(1, true)],
+      revisions: [MASS],
+      heads: [{ runs: true, program: RUNS }],
+    });
+    const last = (await generate()).at(-1);
+    // the designer is told the two ways, and where the head is in the
+    // piece's frame on each face
+    const up = 1120 - 640 - (last?.data?.front_top as number);
+    const down = last?.data?.back_top as number;
+    const [asked] = calls('head');
+    expect(asked.prompt).toContain('THE PIECE RUNNING ON (runs: true)');
+    expect(asked.prompt).toContain(
+      `In the piece's frame the head is the 56 rows from y = ${-up} on the front, and from y = ${-down} on the back.`,
+    );
+    expect('runs' in asked.schema.shape).toBe(true);
+
+    // the head is the rows of the taller sheet that lie where the head is
+    const sheet = await draw(RUNS, { up });
+    const strip = sheet.slice(0, ART_W * HEAD_H);
+    expect(count(strip)).toBeGreaterThan(400);
+    expect(last?.state.current.heads).toEqual([
+      { id: 'h1', for: 'd1', program: RUNS, bits: pack(strip), runs: true },
+    ]);
+    expect(last?.data?.front_head).toBe(toPng(turned(strip)));
+    // this program never reads back: the back's head is mirrored
+    expect(last?.data?.back_head).toBe(toPng(mirrored(strip)));
+    expect(last?.data?.front_art).toBe(toPng(turned(await draw(STRANDS))));
+    expect(choices({ state: last?.state }).items.at(-1)).toMatchObject({
+      id: '1.h1',
+      status: 'Runs on',
+      shown: true,
+    });
+
+    // a program that reads back draws the back's head too, at the back's
+    // own distance from its artwork
+    const state = last?.state as { current: Record<string, unknown> };
+    generateObject.mockReset();
+    const BOTH_FACES = `${RUNS} if (back) rect(0, -400, 60, 400);`;
+    llm({ heads: [{ runs: true, program: BOTH_FACES }] });
+    const own = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(calls('head')[0].prompt).toContain(
+      `It is the piece running on. This program draws it:\n\n${RUNS}`,
+    );
+    expect(own.data?.back_head).toBe(
+      toPng(
+        (await draw(BOTH_FACES, { back: true, up: down })).slice(
+          0,
+          ART_W * HEAD_H,
+        ),
+      ),
+    );
+    expect(own.state.current).toMatchObject({ head: '1.h2' });
+
+    // the piece is not in its field any more: back to the designer once,
+    // who may then answer with a picture of its own
+    generateObject.mockReset();
+    llm({
+      heads: [
+        { runs: true, program: `${MASS} ink(true); rect(0, -300, W, 300);` },
+        STRIP,
+      ],
+    });
+    const first = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(first.more).toBe(true);
+    const mended = await prepare({
+      config,
+      state: first.state,
+      ctx,
+      resume: true,
+    });
+    expect(calls('head')[1].prompt).toMatch(
+      /as the piece running on, and it could not be used: In its field the program does not draw the piece as it is: \d+% of the ink is in another place\./,
+    );
+    expect(mended.note).toBe('Refined the head. See the preview.');
+    expect(mended.state.current.heads.at(-1)).toEqual({
+      id: 'h2',
+      for: 'd1',
+      program: STRIP,
+      bits: pack(await draw(STRIP, { h: HEAD_H })),
+    });
+
+    // nothing reaches the head (the piece's program unchanged), and the
+    // same answer again: the head is given up and what was on show stays
+    generateObject.mockReset();
+    const SAME = { runs: true, program: STRANDS };
+    llm({ heads: [SAME, SAME] });
+    const bare = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    await expect(
+      prepare({ config, state: bare.state, ctx, resume: true }),
+    ).rejects.toThrow(
+      `The head was not refined: Nothing reaches the head: the rows from y = ${-up} to y = ${-up + 55} are bare.`,
+    );
+
+    // in a Generate, a head that cannot run on twice leaves the piece
+    // without a head, and the page says why
+    generateObject.mockReset();
+    llm({
+      directions: strands,
+      verdicts: [verdict(1, false), verdict(1, true)],
+      revisions: [MASS],
+      heads: [SAME, SAME],
+    });
+    const none = (await generate()).at(-1);
+    expect(none?.note).toContain(
+      'The head could not be drawn: Nothing reaches the head',
+    );
+    expect(none?.data?.front_head).toBeUndefined();
+  }, 60_000);
+
   // A finished Generate to refine: the art director kept the first
   // direction (LINES) and has doubts.
   async function finished(doubts = 'Too even.') {
@@ -1569,7 +1770,7 @@ describe('the bookmark module', () => {
     expect(req.prompt).toContain(HEAD_BRIEF);
     expect(req.prompt).toContain(`This program draws it:\n\n${LINES}`);
     expect(req.prompt).toContain(
-      `The second picture is the head as it is now, at four pixels to a dot. This program draws it:\n\n${STRIP}`,
+      `The second picture is the head as it is now, at four pixels to a dot. It is a picture of its own. This program draws it:\n\n${STRIP}`,
     );
     expect(req.prompt).toContain(
       'has looked at the head and asks:\nDarker on the left.',
@@ -1656,7 +1857,7 @@ describe('the bookmark module', () => {
       request: { part: 'head', note: '' },
     });
     expect(calls('head')[0].prompt).toContain(
-      "If the program never reads\nback, the back's head is the front's mirrored left to right",
+      "the back's head is the front's mirrored left to right",
     );
     expect(own.data?.front_head).toBe(
       toPng(turned(await draw(OWN, { h: HEAD_H }))),

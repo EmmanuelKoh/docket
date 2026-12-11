@@ -240,12 +240,37 @@ is a list of statements. It may use the language, Math, and these and nothing
 else:
 ${guide(HEAD_H)}
 There is no text: no letters and no numerals. The program must finish in two
-seconds. It may be ${MAX_PROGRAM} characters long, and a field this small
-seldom needs a tenth of that.
-The program runs once for each face, from the same start. Use back to make
-the back's head a counterpart of the front's. If the program never reads
-back, the back's head is the front's mirrored left to right: the edge of the
-paper that is on the left of the front is on the right of the back.`;
+seconds. It may be ${MAX_PROGRAM} characters long.
+
+There are two ways to make a head. Answer runs to say which.
+
+A PICTURE OF ITS OWN (runs: false)
+The program draws on the head's strip: W by H is 248 by 56, as above. A strip
+this small seldom needs a tenth of the length allowed.
+
+THE PIECE RUNNING ON (runs: true)
+The head is the piece itself, come up from behind the title. Choose this only
+for a piece that has no beginning at its top edge: its lines, its flow or its
+texture could as well have come from higher up. A piece that begins inside
+its field, as a count, a figure or an object does, does not run on.
+The program is then the piece's own program, changed in one way: the forms
+that leave the field at its top start higher, so that they pass behind the
+title and reach the head. It draws in the piece's frame: W by H is the piece's
+field, 248 by 640, and (0, 0) is still the field's top left corner. The sheet
+goes on above the field, where y is negative.
+- Keep the piece's code in its order, with every call to rand(), so that each
+  form falls where it fell.
+- In its field the program must still draw the piece as it is. That is
+  checked.
+- Only what it draws in the head's rows is printed from it. The title covers
+  the rows between the head and the field.
+- hatch, tone and a mask reach the rows above the field as well.
+
+In both ways the program runs once for each face, from the same start. Use
+back to make the back's head a counterpart of the front's. If the program
+never reads back, the back's head is the front's mirrored left to right: the
+edge of the paper that is on the left of the front is on the right of the
+back.`;
 
 export const HEAD_BRIEF = [
   'You make the head of a bookmark, for one book and for the piece of artwork already made for it.',
@@ -275,6 +300,10 @@ const Directions = z.object({
   })).describe('Three directions that differ in kind.'),
 });
 const Program = z.object({ program: z.string().describe(PROGRAM) });
+const HeadProgram = z.object({
+  runs: z.boolean().describe("True when the head is the piece running on: the program is the piece's own, in the piece's frame. False when the head is a picture of its own, drawn on its strip."),
+  program: z.string().describe(PROGRAM),
+});
 const Verdict = z.object({
   choice: z.number().describe('The number of the picture you choose.'),
   good: z.boolean().describe('True only if you would print it as it is and a reader would keep it. A first proposal is seldom that good.'),
@@ -468,7 +497,7 @@ const drawn = v => Boolean(v.bits);
 const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
 const stored = v => (isHead(v)
-  ? { id: v.id, for: v.for, program: v.program, bits: v.bits }
+  ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}) }
   : { id: v.id, word: v.word, idea: v.idea, program: v.program, bits: v.bits });
 
 // One LLM call, by the first of the slip's models the provider lets this
@@ -534,13 +563,58 @@ async function backOf(piece, log) {
   return turned(unpack(piece.bits));
 }
 
+// Where the artwork starts on each face of a piece of this book, by rows
+// from the top of the face.
+const placeOf = (cur, piece) => setting({ title: cur.title, author: cur.author, word: piece.word });
+
+// How far apart two fields are: the dots that differ, over the ink of
+// both. 0 is the same drawing; two unlike drawings are near 1.
+function apart(a, b) {
+  let differ = 0;
+  let ink = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) differ++;
+    ink += a[i] + b[i];
+  }
+  return ink ? differ / ink : 0;
+}
+// A head that runs on must leave the piece as it is in its field. A taller
+// sheet by itself moves a few dots (the worst of sixty trial programs was
+// 3% apart); a program that draws something else is far past this.
+const RUNS_APART = 0.15;
+const headRows = sheet => sheet.slice(0, FACE.wide * HEAD_H);
+
+// Draw a head and measure it, as attempt does for a piece. A head that is
+// a picture of its own is drawn on its strip. A head that runs on is the
+// piece's own program on a taller sheet: its head is the rows that lie
+// where the head is on the front, and its field must still be the piece.
+async function attemptHead(head, piece, cur) {
+  if (!head.runs) return attempt(head.program, HEAD_H);
+  const up = placeOf(cur, piece).front;
+  try {
+    const sheet = await draw(head.program, { up });
+    const strip = headRows(sheet);
+    const seen = measure(strip);
+    if (seen.blocked && seen.facts.ink < 0.01) return { failed: `Nothing reaches the head: the rows from y = ${-up} to y = ${-up + HEAD_H - 1} are bare.` };
+    if (seen.blocked) return { failed: seen.problems.join(' ') };
+    const off = apart(sheet.subarray(up * FACE.wide), dotsOf(piece));
+    if (off > RUNS_APART) return { failed: `In its field the program does not draw the piece as it is: ${Math.round(Math.min(1, off) * 100)}% of the ink is in another place. Keep the piece's own code in its order, and only make the forms that leave the field at its top start higher.` };
+    return { bits: pack(strip), problems: seen.problems };
+  } catch (err) {
+    return { failed: err.message };
+  }
+}
+
 // The back's head. A program that never reads `back` draws one face, and
 // so does one whose back fails or cannot print: its back is the front's
-// head mirrored left to right.
-async function headBackOf(head, log) {
+// head mirrored left to right. `place` is where the artwork lies on the
+// faces of the piece that is printed with this head.
+async function headBackOf(head, place, log) {
   if (/\bback\b/.test(head.program)) {
     try {
-      const dots = await draw(head.program, { back: true, h: HEAD_H });
+      const dots = head.runs
+        ? headRows(await draw(head.program, { back: true, up: place.back }))
+        : await draw(head.program, { back: true, h: HEAD_H });
       if (!measure(dots).blocked) return dots;
     } catch (err) {
       log(`! the back's head failed: ${err.message}`);
@@ -554,7 +628,7 @@ async function drawPending({ ctx, cur, started }) {
   for (const v of [...cur.pieces, ...(cur.heads ?? [])]) {
     if (!waiting(v) || Date.now() - started > DRAW_BY_MS) continue;
     const t = Date.now();
-    Object.assign(v, await attempt(v.program, rowsOf(v)));
+    Object.assign(v, isHead(v) ? await attemptHead(v, byId(cur, v.for), cur) : await attempt(v.program, ART_H));
     ctx.log(`drew ${v.id} ${v.word ?? 'the head'} in ${Date.now() - t} ms${v.failed ? `: ${v.failed}` : ''}`);
   }
   if (cur.stage === 'head') {
@@ -568,13 +642,13 @@ async function drawPending({ ctx, cur, started }) {
         lose(cur, `The head could not be drawn: ${head.failed}`);
         delete cur.repair;
         cur.stage = 'back';
-      } else cur.repair = { program: head.program, failed: head.failed };
+      } else cur.repair = { program: head.program, failed: head.failed, ...(head.runs ? { runs: true } : {}) };
     }
   }
   if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
     cur.back = pack(await backOf(byId(cur, cur.best), ctx.log));
     const head = cur.heads?.find(drawn);
-    if (head) cur.headBack = pack(await headBackOf(head, ctx.log));
+    if (head) cur.headBack = pack(await headBackOf(head, placeOf(cur, byId(cur, cur.best)), ctx.log));
     cur.stage = 'done';
   }
 }
@@ -592,6 +666,9 @@ const asked = (note, what) => (note
   ? `The reader who will use this bookmark has looked at the ${what} and asks:\n${note}`
   : `No one has said what to change. Look at the ${what} as an art director would: at its real size, without its explanation. Decide what is weakest in it and answer that.`);
 
+// The two kinds of head, as the designer is told of them.
+const kindOf = head => (head.runs ? 'the piece running on' : 'a picture of its own');
+
 // What the designer is asked for a head of `piece`: a first one, or the
 // head `old` done again. `foreign` says that `old` was made for another
 // version of the artwork, so it is to be made for this one and not only
@@ -600,19 +677,19 @@ const asked = (note, what) => (note
 function headRequest(set, piece, { old, foreign, note, repair } = {}) {
   const place = setting({ title: set.title, author: set.author, word: piece.word });
   return {
-    schema: Program,
+    schema: HeadProgram,
     images: [picture(piece), ...(old ? [picture(old)] : [])],
     prompt: [
       HEAD_BRIEF,
       HEAD_MEDIUM,
       bookLine(set),
       `The piece is ${piece.word} (${piece.idea}). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${piece.program}`,
-      `On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip, between the same left and right edges. The title and the author are printed in the room between them.`,
-      old ? `The second picture is the head as it is now, at four pixels to a dot.${foreign ? ' It was made for another version of the artwork.' : ''} This program draws it:\n\n${old.program}` : '',
+      `On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip, between the same left and right edges. The title and the author are printed in the room between them. In the piece's frame the head is the ${HEAD_H} rows from y = ${-place.front} on the front, and from y = ${-place.back} on the back.`,
+      old ? `The second picture is the head as it is now, at four pixels to a dot. It is ${kindOf(old)}.${foreign ? ' It was made for another version of the artwork.' : ''} This program draws it:\n\n${old.program}` : '',
       old ? cannotPrint(old) : '',
       old && !foreign ? asked(note, 'head') : note ? `The reader who will use this bookmark asks, of the head:\n${note}` : '',
       repair
-        ? `You answered with the program below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or make the head another way. Return the whole program.`
+        ? `You answered with the program below, as ${kindOf(repair)}, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or make the head another way. Return the whole program.`
         : old && foreign
           ? 'Make the head for this piece, as a finished program. Keep from the present head only what still answers the piece.'
           : old
@@ -751,9 +828,10 @@ async function think(job) {
   if (cur.stage === 'head') {
     if (cur.heads?.some(waiting)) return; // the next request goes on drawing
     const best = byId(cur, cur.best);
-    const program = programOf(await ask(job, headRequest(set, best, { repair: cur.repair })));
+    const reply = await ask(job, headRequest(set, best, { repair: cur.repair }));
+    const program = programOf(reply);
     if (!program) throw new Error('The model wrote no program for the head.');
-    cur.heads = [{ id: 'h1', for: best.id, program }];
+    cur.heads = [{ id: 'h1', for: best.id, program, ...(reply.runs === true ? { runs: true } : {}) }];
   }
 }
 
@@ -939,7 +1017,7 @@ async function dataOf(cur, log) {
     front: dotsOf(piece),
     back: await backOf(piece, log),
     head: head ? dotsOf(head.version) : undefined,
-    headBack: head ? await headBackOf(head.version, log) : undefined,
+    headBack: head ? await headBackOf(head.version, placeOf(cur, piece), log) : undefined,
   });
 }
 
@@ -985,6 +1063,7 @@ async function refine({ config, state, ctx, request }) {
         ? headRequest(set, piece, { old, foreign, note: j.note, repair: j.repair })
         : artRequest(set, piece, { verdict, note: j.note, repair: j.repair }));
       j.program = programOf(reply);
+      j.runs = head && reply?.runs === true;
       if (!j.program) throw new Error('The model wrote no program. Try again.');
     } catch (err) {
       if (!/timed out/.test(err.message) || j.thinking === 'low') throw err;
@@ -994,19 +1073,19 @@ async function refine({ config, state, ctx, request }) {
   }
 
   if (!j.added && j.program && Date.now() - started <= DRAW_BY_MS) {
-    const made = await attempt(j.program, head ? HEAD_H : ART_H);
-    const fault = made.failed ?? (old && j.program === old.program ? 'It is the same program as before.' : '');
+    const made = head ? await attemptHead({ program: j.program, runs: j.runs }, piece, cur) : await attempt(j.program, ART_H);
+    const fault = made.failed ?? (old && j.program === old.program && Boolean(j.runs) === Boolean(old.runs) ? 'It is the same program as before.' : '');
     ctx.log(`refine ${what}: ${fault || 'drew'}`);
     if (fault && j.repair) throw new Error(`The ${what} was not ${old ? 'refined' : 'made'}: ${fault}`);
     if (fault) { // back to the designer once, with the fault
-      j.repair = { program: j.program, failed: fault };
+      j.repair = { program: j.program, failed: fault, ...(j.runs ? { runs: true } : {}) };
       delete j.program;
     } else {
       // The new version joins the run of the artwork on show.
       const list = head ? on.art.run.heads : on.art.run.pieces;
       const letter = head ? 'h' : 'u';
       const id = `${letter}${1 + Math.max(0, ...list.filter(v => v.id[0] === letter).map(v => Number(v.id.slice(1)) || 0))}`;
-      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits } : { id, word: piece.word, idea: piece.idea, program: j.program, bits: made.bits });
+      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, word: piece.word, idea: piece.idea, program: j.program, bits: made.bits });
       const ref = `${on.art.run.run}.${id}`;
       if (head) cur.head = ref;
       else cur.shown = ref;
@@ -1063,7 +1142,7 @@ export function choices({ state }) {
     ...r.heads.filter(drawn).map(h => ({
       id: `${r.run}.${h.id}`,
       label: labelOf(h.id),
-      status: '',
+      status: h.runs ? 'Runs on' : '',
       image: toPng(dotsOf(h)),
       height: HEAD_H,
       shown: `${r.run}.${h.id}` === on.head?.ref,

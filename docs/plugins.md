@@ -225,11 +225,27 @@ satisfied at the end, the status line gives its last objection. Select
 Generate again for a different piece, or refine this one.
 
 The designer of the artwork and the art director get the same
-instructions as before there was a head. The head has its own
-instructions. They tell Gemini what the head is for. It is a
-second, small picture that answers the artwork. A reader must be able to
-recognize it on the closed book. It is not an icon and not a strip of
-texture.
+instructions as before there was a head. So the artwork is not made for a
+head, and it stays inside its field.
+
+The head has its own instructions. They tell Gemini what the head is for.
+It is a second, small picture that answers the artwork. A reader must be
+able to recognize it on the closed book. It is not an icon and not a strip
+of texture. The designer of the head sees the finished artwork and
+chooses one of two kinds:
+
+- A picture of its own. Its program draws on the strip of the head.
+- The artwork running on. This kind is for artwork that has no beginning
+  at its top edge, such as lines or a texture that can come from higher
+  up. The program is the program of the artwork, with those forms started
+  higher. The plugin runs it on a taller sheet and prints the rows at the
+  position of the head. Thus the forms come out above the title where they
+  went in below it.
+
+For the second kind, the plugin makes a check. On the taller sheet, the
+field of the artwork must still show the artwork. If it does not, or if
+nothing reaches the head, the designer gets the fault and tries one more
+time.
 
 ### Refine
 
@@ -270,6 +286,7 @@ book starts a new list.
 - Kept: the version that the art director kept at the end.
 - Shown: the artwork or the head that the preview shows and that Print
   prints.
+- Runs on: a head that is the artwork running on above the title.
 
 Select a version to show it. The heads are a set of their own: you
 select the artwork and the head separately, and each one stays when you
@@ -297,6 +314,9 @@ A program is JavaScript that Gemini wrote. It draws on a field of 248 by
 640 dots with a small kit: lines, shapes, cuts, masks, hatching, textures
 of dots, chance and noise. `plugins/bookmark-kit.js` has the kit. The
 program of a head draws with the same kit on a field of 248 by 56 dots.
+A head that runs on draws on the field of the artwork with more rows
+above it. A program gets the same dots in its field with or without
+those rows.
 
 The plugin does not trust the program. It runs the program in QuickJS, a
 JavaScript engine that is compiled to WebAssembly:
