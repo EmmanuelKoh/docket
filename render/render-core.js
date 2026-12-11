@@ -251,7 +251,7 @@ const toElement = markupHtml => prepareTree(html(markupHtml));
 
 // 2) HTML -> RGBA pixels via Satori + resvg. Every image source becomes
 // a data: URL first (render/image-guard.js), so Satori never fetches.
-async function toPixels(markupHtml, maxHeight = 1600) {
+async function toPixels(markupHtml, maxHeight = 2400) {
   const tree = await guardImages(html(markupHtml));
   const svg = await satori(prepareTree(tree), { width: WIDTH, height: maxHeight, fonts });
   const r = new Resvg(svg, { fitTo: { mode: 'width', value: WIDTH } }).render();

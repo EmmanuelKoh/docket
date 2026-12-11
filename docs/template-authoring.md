@@ -38,7 +38,7 @@ and it throws on some things browsers tolerate.
 5. Fonts: `font-family:Sans` or `font-family:Mono` and nothing else
    (DejaVu, bundled). Weights 400 and 700 only; bold is
    `font-weight:700`. Asking for any other family silently falls back.
-6. Height: content taller than 1600px is cut off. That is roughly 20cm
+6. Height: content taller than 2400px is cut off. That is roughly 30cm
    of paper; receipts should not get near it.
 
 ## It prints on thermal paper
@@ -164,7 +164,7 @@ rounds of size adjustments after the first physical print.
 | `template filled in to more than 5,000,000 characters` | the output is too long, often a loop that prints a big block many times |
 | everything in one column, no side-by-side | missing `flex-direction:row` or grid/float that got ignored |
 | wrong font, ignored bold | font family other than Sans/Mono, or a numeric weight other than 400/700 |
-| bottom of receipt missing | content taller than 1600px |
+| bottom of receipt missing | content taller than 2400px |
 | an SVG image prints blank | it points outside itself (an `href`, `url()`, `@import` or entity that is not `#name` or `data:`), or it is gzip |
 | gray text looks moth-eaten | small type over gray; make text black and bigger |
 
