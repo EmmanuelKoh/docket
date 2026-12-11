@@ -1,9 +1,13 @@
-// tests/bookmark-slip.test.ts — the Bookmark slip (plugins/bookmark.js)
-// and the operation that runs it (slips.run). The module asks the LLM for
-// a design once per book and keeps it; whatever the model sends is made
-// safe to draw; each drawing family rasterises to strict black and white
-// that the renderer prints dot for dot, inside the height limit. slips.run
-// runs any module's run() on request and records the run on its record.
+// tests/bookmark-slip.test.ts — the Bookmark slip (plugins/bookmark.js),
+// the sandbox that runs its drawing programs (plugins/bookmark-draw.js, with
+// the kit in plugins/bookmark-kit.js) and the operations that work it
+// (slips.prepare, slips.run). A program draws with the kit and can reach
+// nothing else; one that fails says why in a sentence. A field is measured
+// for what stops it printing. Generate goes stage by stage, one LLM round a
+// request: plan, write, pick, revise, judge. The art director's calls carry
+// pictures and none of the designer's notes. A piece is strict black and
+// white that the renderer prints dot for dot. slips.prepare stores what a
+// module prepared as its template's sample, and slips.run prints it.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -18,17 +22,40 @@ import {
   it,
   vi,
 } from 'vitest';
+import { z } from 'zod';
+import { toGeminiSchema } from '@/lib/llm/gemini.js';
 import { userCaller } from '@/lib/ops/caller.js';
 import { jobsList } from '@/lib/ops/jobs.js';
 import {
   slipsGet,
+  slipsPrepare,
   slipsRegister,
   slipsRun,
   slipsSaveConfig,
   slipsSetEnabled,
 } from '@/lib/ops/slips.js';
+import { templatesList } from '@/lib/ops/templates.js';
 import { getPlugin } from '@/lib/plugin-registry.js';
-import { bookmarkData, FAMILIES, run, sample } from '@/plugins/bookmark.js';
+import {
+  BRIEF,
+  bookmarkData,
+  prepare,
+  run,
+  sampleData,
+  shortOf,
+} from '@/plugins/bookmark.js';
+import {
+  ART_H,
+  ART_W,
+  draw,
+  MAX_PROGRAM,
+  measure,
+  pack,
+  toPng,
+  turned,
+  unpack,
+} from '@/plugins/bookmark-draw.js';
+import { GUIDE, KIT_NAMES } from '@/plugins/bookmark-kit.js';
 import { runsOnRequest } from '@/plugins/index.js';
 import { renderToEscpos } from '@/render/render-core.js';
 
@@ -68,16 +95,18 @@ const [reference]: Ref[] = JSON.parse(
   ),
 );
 
-const design = (family: string) => ({
-  concept: 'MEMORY',
-  short: 'WOOD',
-  family,
-  count: 0.5,
-  turn: 0.5,
-  sway: 0.5,
-  taper: 0.5,
-  mark: 'cross',
-});
+// Small programs: each draws something that is fit to print.
+const LINES =
+  'for (var k = 0; k < 20; k++) line(20, 30 + k * 30, 228, 34 + k * 30, 2);';
+const MASS =
+  'fill([[0, 300], [W, 200], [W, H], [0, H]]); ink(false); disc(124, 460, 40);';
+const DOTS = 'tone(function (x, y) { return 0.4 * y / H; }, 3);';
+const BOTH = `${MASS} ink(true); if (back) rect(0, 0, W, 40);`;
+const BROKEN = 'line(0, 0, 10, 10;';
+const BLANK = 'dot(3, 3);';
+
+const count = (dots: Uint8Array) => dots.reduce((n, d) => n + d, 0);
+const at = (dots: Uint8Array, x: number, y: number) => dots[y * ART_W + x];
 
 // 1 where a data: PNG has ink, and whether any pixel is neither black nor
 // white.
@@ -93,184 +122,852 @@ function inkOf(dataUrl: string) {
   return { width: png.width, height: png.height, bits, gray };
 }
 
+describe('a drawing program', () => {
+  it('draws with the kit, the same dots at every run', async () => {
+    const first = await draw(
+      `${MASS} ink(true); for (var k = 0; k < 50; k++) disc(rand() * W, rand() * 180, 2 + noise(k / 3, 0) * 2);`,
+    );
+    const second = await draw(
+      `${MASS} ink(true); for (var k = 0; k < 50; k++) disc(rand() * W, rand() * 180, 2 + noise(k / 3, 0) * 2);`,
+    );
+    expect(first.length).toBe(ART_W * ART_H);
+    expect(count(first)).toBeGreaterThan(40_000);
+    expect(Buffer.compare(first, second)).toBe(0);
+    expect(at(first, 124, 460)).toBe(0); // the disc cut out of the mass
+    expect(at(first, 10, 620)).toBe(1);
+    expect(at(first, 124, 100) + at(first, 5, 5)).toBeLessThan(2);
+
+    // back is false for the front and true for the back
+    const front = await draw(BOTH);
+    const back = await draw(BOTH, { back: true });
+    expect(at(front, 100, 20)).toBe(0);
+    expect(at(back, 100, 20)).toBe(1);
+  });
+
+  it('has every tool the guide names, and the guide names every tool', async () => {
+    for (const name of KIT_NAMES)
+      expect(GUIDE).toMatch(new RegExp(`\\b${name}\\b`));
+    const dots = await draw(`
+      var ok = [${KIT_NAMES.map((n) => `typeof ${n}`).join(', ')}].filter(function (t) { return t === 'undefined'; }).length === 0;
+      if (ok) rect(0, 0, 8, 8);
+      mask(arc(124, 320, 60)); hatch(8, 0.5, 2); mask();
+      path(smooth([[20, 600], [124, 540], [228, 600]]), function (k) { return 1 + 8 * Math.sin(Math.PI * k); });
+      mask(function (x, y) { return y < 40; }, true); rect(200, 0, 40, 80); mask();
+      if (get(4, 4)) dot(240, 630);
+    `);
+    expect(at(dots, 4, 4)).toBe(1);
+    expect(at(dots, 240, 630)).toBe(1);
+    // the hatching keeps to the circle
+    expect(at(dots, 124, 240)).toBe(0);
+    let inCircle = 0;
+    for (let y = 270; y < 370; y++) inCircle += at(dots, 124, y);
+    expect(inCircle).toBeGreaterThan(10);
+    // drawn only outside the masked band
+    expect(at(dots, 220, 20)).toBe(0);
+    expect(at(dots, 220, 60)).toBe(1);
+    // the stroke is thick in the middle and thin at its ends
+    let middle = 0;
+    for (let y = 520; y < 580; y++) middle += at(dots, 124, y);
+    expect(middle).toBeGreaterThan(5);
+  });
+
+  it.each([
+    ['', 'The program is empty.'],
+    [`//${'x'.repeat(MAX_PROGRAM)}`, 'The program is longer than'],
+    [BROKEN, /^The program failed: SyntaxError: .+\(line 1\)\.$/],
+    [
+      'var a = 1;\nvar b = 2;\ncircle(1, 2, 3);',
+      /ReferenceError: 'circle' is not defined \(line 3\)/,
+    ],
+    [
+      'while (true) {}',
+      'The program ran longer than 0.3 seconds. Do less work.',
+    ],
+    [
+      'var a = []; while (true) a.push(new Float64Array(1000000));',
+      'The program used too much memory.',
+    ],
+    [
+      'function f(n) { return f(n + 1) + 1; } f(0);',
+      'The program called itself too deeply.',
+    ],
+    ['throw new Error("no")', /The program failed: Error: no/],
+  ])('says in a sentence why %j does not draw', async (program, message) => {
+    await expect(draw(program, { ms: 300 })).rejects.toThrow(message);
+  });
+
+  it('can reach nothing but the language and the kit', async () => {
+    const probe = (test: string) => `if (${test}) rect(0, 0, W, H);`;
+    for (const test of [
+      'typeof process !== "undefined"',
+      'typeof require !== "undefined"',
+      'typeof module !== "undefined"',
+      'typeof fetch !== "undefined"',
+      'typeof setTimeout !== "undefined"',
+      'typeof console !== "undefined"',
+      'typeof globalThis.process !== "undefined"',
+      '(function () {}).constructor("return typeof process + typeof require + typeof fetch")() !== "undefinedundefinedundefined"',
+      '(function () { try { return import("node:fs") instanceof Object && typeof Deno !== "undefined"; } catch (e) { return false; } })()',
+    ]) {
+      expect(count(await draw(probe(test))), test).toBe(0);
+    }
+    // and one run leaves nothing behind for the next
+    await draw(
+      'globalThis.left = 1; Object.prototype.left = 1; rect(0, 0, 4, 4);',
+    );
+    expect(
+      count(
+        await draw(probe('typeof left !== "undefined" || ({}).left === 1')),
+      ),
+    ).toBe(0);
+  });
+});
+
+describe('a field of dots', () => {
+  it('packs to text and back, turns, and becomes a strict black and white PNG', async () => {
+    const dots = await draw(MASS);
+    expect(Buffer.compare(unpack(pack(dots)), dots)).toBe(0);
+    expect(count(unpack('not a field'))).toBe(0);
+    expect(Buffer.compare(turned(turned(dots)), dots)).toBe(0);
+    expect(turned(dots)[0]).toBe(dots[dots.length - 1]);
+
+    const one = inkOf(toPng(dots));
+    expect([one.width, one.height, one.gray]).toEqual([ART_W, ART_H, 0]);
+    expect(Buffer.compare(one.bits, dots)).toBe(0);
+    const two = inkOf(toPng(dots, 2));
+    expect([two.width, two.height, two.gray]).toEqual([
+      ART_W * 2,
+      ART_H * 2,
+      0,
+    ]);
+    expect(count(two.bits)).toBe(count(dots) * 4);
+  });
+
+  it('is measured for what stops it printing', async () => {
+    expect(measure(await draw(LINES))).toMatchObject({
+      problems: [],
+      blocked: false,
+    });
+    expect(measure(await draw(BLANK))).toMatchObject({
+      problems: ['Almost nothing is drawn.'],
+      blocked: true,
+    });
+    const checker = measure(
+      await draw(
+        'for (var y = 0; y < H; y++) for (var x = y % 2; x < W; x += 2) dot(x, y);',
+      ),
+    );
+    expect(checker.blocked).toBe(true);
+    expect(checker.problems.join(' ')).toContain('too fine to print');
+    const black = measure(await draw('rect(0, 0, W, 450);'));
+    expect(black.blocked).toBe(false);
+    expect(black.problems.join(' ')).toMatch(/70% of the field is black/);
+    const specks = measure(
+      await draw('for (var k = 0; k < 4000; k++) dot(rand() * W, rand() * H);'),
+    );
+    expect(specks.problems.join(' ')).toMatch(/lone dots/);
+  });
+});
+
+describe('the trial programs', () => {
+  type Trial = {
+    title: string;
+    word: string;
+    kept: string;
+    versions: Record<string, string>;
+  };
+  const trials: Trial[] = JSON.parse(
+    fs.readFileSync(
+      path.join(ROOT, 'scripts', 'bookmark-examples.json'),
+      'utf8',
+    ),
+  );
+
+  it('hold three directions and the kept piece of six books', () => {
+    expect(trials).toHaveLength(6);
+    for (const t of trials) {
+      expect(Object.keys(t.versions)).toEqual(
+        expect.arrayContaining(['A', 'B', 'C', t.kept]),
+      );
+    }
+  });
+
+  it.each(trials.map((t) => [t.title, t] as const))(
+    '%s: the kept piece prints dot for dot inside the height limit',
+    {
+      timeout: 60_000,
+    },
+    async (_title, trial) => {
+      const program = trial.versions[trial.kept];
+      const front = await draw(program);
+      const back = await draw(program, { back: true });
+      expect(measure(front)).toMatchObject({ problems: [], blocked: false });
+      const data = bookmarkData({
+        title: trial.title,
+        word: trial.word,
+        number: 7,
+        front,
+        back,
+      });
+
+      const out = await renderToEscpos(reference.template, data);
+      expect(out.encoding.mode).toBe('raster');
+      expect(out.height).toBeLessThanOrEqual(2400);
+      expect(out.height).toBeGreaterThan(2368); // the tab's foot is on the print
+
+      // each field where the template places it: the front upside down at
+      // the head of the strip, the back 294 rows into the second face
+      const printed = PNG.sync.read(out.preview);
+      const differs = (dots: Uint8Array, left: number, top: number) => {
+        let n = 0;
+        for (let y = 0; y < ART_H; y++) {
+          for (let x = 0; x < ART_W; x++) {
+            const ink =
+              printed.data[((top + y) * printed.width + left + x) * 4] === 0;
+            if (ink !== (dots[y * ART_W + x] === 1)) n++;
+          }
+        }
+        return n;
+      };
+      expect(differs(turned(front), 4, 186)).toBe(0);
+      expect(differs(back, 4, 1120 + 294)).toBe(0);
+    },
+  );
+});
+
+// ---- the module, with the LLM played by the test ----
+
+type Req = {
+  schema: z.ZodObject;
+  prompt: string;
+  images?: { mimeType: string; data: string }[];
+  model?: string;
+  temperature?: number;
+  thinking?: string;
+};
+const kind = (req: Req) =>
+  'directions' in req.schema.shape
+    ? 'write'
+    : 'program' in req.schema.shape
+      ? 'revise'
+      : 'verdict';
+const calls = (of?: string) =>
+  (generateObject.mock.calls.map((c) => c[0]) as Req[]).filter(
+    (req) => !of || kind(req) === of,
+  );
+
+const DIRECTIONS = [
+  { word: 'memory', idea: 'Level lines that drift.', program: LINES },
+  { word: 'Loss', idea: 'A mass with a hole cut in it.', program: MASS },
+  {
+    word: 'SNOW',
+    idea: 'A field of dots that thickens downward.',
+    program: DOTS,
+  },
+];
+// The LLM for a whole Generate: it writes the three directions, and
+// answers as the art director and the revising designer from the lists.
+function llm({
+  verdicts = [] as object[],
+  revisions = [] as string[],
+  directions = DIRECTIONS as object[],
+} = {}) {
+  const left = { verdicts: [...verdicts], revisions: [...revisions] };
+  generateObject.mockImplementation(async (req: Req) => {
+    if (kind(req) === 'write') return { directions };
+    if (kind(req) === 'verdict') return left.verdicts.shift();
+    return { program: left.revisions.shift() };
+  });
+}
+const verdict = (choice: number, good: boolean, weak = 'It is polite.') => ({
+  choice,
+  good,
+  weak,
+  change: 'Make it risk something.',
+});
+
 describe('the bookmark module', () => {
-  function fakeCtx() {
-    const jobs: {
-      template: string;
-      data: Record<string, unknown>;
-      name: string;
-    }[] = [];
+  type Job = { template: string; data: Record<string, unknown>; name: string };
+  function fakeCtx(stored: Ref | null = reference) {
+    const jobs: Job[] = [];
     const ctx = {
-      createJob: vi.fn(async (job) => {
+      createJob: vi.fn(async (job: Job) => {
         jobs.push(job);
         return { id: `job-${jobs.length}` };
       }),
-      getTemplate: vi.fn(async () => reference),
+      getTemplate: vi.fn(async () => stored),
       llm: { generateObject },
       log: () => {},
     };
     return { ctx, jobs };
   }
+  const config = {
+    title: 'Norwegian Wood',
+    author: 'Haruki Murakami',
+    direction: '',
+    geminiModel: 'gemini-strong, gemini-quick',
+  };
+  const { ctx } = fakeCtx();
+  type Out = Awaited<ReturnType<typeof prepare>>;
+  // Generate from the first request to the last, as the page does.
+  async function generate(state: object = {}, with_ = config) {
+    const steps: Out[] = [await prepare({ config: with_, state, ctx })];
+    while (steps.at(-1)?.more && steps.length < 16) {
+      steps.push(
+        await prepare({
+          config: with_,
+          state: steps.at(-1)?.state,
+          ctx,
+          resume: true,
+        }),
+      );
+    }
+    return steps;
+  }
 
-  it('prints on request: run with no schedule', async () => {
+  it('works on request, in two steps: prepare, then run with no schedule', async () => {
     const module = await import('@/plugins/bookmark.js');
     expect(runsOnRequest(module)).toBe(true);
+    expect(typeof module.prepare).toBe('function');
     expect(module.templates).toEqual([reference.name]);
   });
 
-  it('asks for a design once per book, keeps it, and prints one strip each run', async () => {
-    generateObject.mockResolvedValue(design('rings'));
-    const { ctx, jobs } = fakeCtx();
-    const config = {
-      title: 'Norwegian Wood',
-      author: 'Haruki Murakami',
-      direction: '',
-    };
-
-    const first = await run({ config, state: {}, ctx });
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(generateObject.mock.calls[0][0].prompt).toContain(
-      '"Norwegian Wood" by Haruki Murakami',
+  it('the brief sets no style, names no book but the whale, and gives the facts of the paper', () => {
+    expect(BRIEF).not.toMatch(
+      /Mere Christianity|Data-Intensive|Norwegian|Into the Quiet/,
     );
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].name).toBe('Bookmark: Norwegian Wood');
-    expect(jobs[0].data).toMatchObject({
-      n: '01',
-      short: 'WOOD',
+    expect(BRIEF).toContain('No house style.');
+    expect(BRIEF).toContain('more than 60% black scorches');
+  });
+
+  it('goes stage by stage: write, pick, revise, judge', async () => {
+    llm({
+      verdicts: [verdict(2, false), verdict(2, true, 'Nothing.')],
+      revisions: [BOTH],
+    });
+    const steps = await generate();
+    expect(steps.map((s) => s.note)).toEqual([
+      'Drew 3 directions. Choosing one.',
+      'Chose LOSS. Revising it.',
+      'Revised. Judging the revision.',
+      undefined,
+    ]);
+    expect(steps.map((s) => s.more)).toEqual([true, true, true, false]);
+    expect(generateObject).toHaveBeenCalledTimes(4);
+
+    // every call: the first of the slip's models, at the temperature
+    // Gemini asks for, with a schema the provider takes
+    for (const req of calls()) {
+      expect(req).toMatchObject({ model: 'gemini-strong', temperature: 1 });
+      expect(req.thinking).toBeUndefined();
+      expect(
+        toGeminiSchema(z.toJSONSchema(req.schema, { io: 'input' })).type,
+      ).toBe('OBJECT');
+    }
+
+    // write: the brief, the kit and the book; three directions come back
+    // and the first one drawn goes on show
+    const [write] = calls('write');
+    expect(write.prompt).toContain(BRIEF);
+    expect(write.prompt).toContain(GUIDE);
+    expect(write.prompt).toContain(
+      'The book: "Norwegian Wood" by Haruki Murakami.',
+    );
+    expect(write.prompt.split('Norwegian Wood')).toHaveLength(2);
+    expect(write.images).toBeUndefined();
+    const lines = await draw(LINES);
+    expect(steps[0].state.current).toMatchObject({ stage: 'pick', number: 1 });
+    expect(steps[0].data).toMatchObject({
       concept: 'MEMORY',
+      n: '01',
+      short: 'NW',
+    });
+    expect(steps[0].data?.front_art).toBe(toPng(turned(lines)));
+
+    // pick: the art director gets the three pictures and the book, and
+    // none of the designer's words
+    const [pick, judge] = calls('verdict');
+    const mass = await draw(MASS);
+    expect(pick.images).toEqual(
+      [lines, mass, await draw(DOTS)].map((dots) => ({
+        mimeType: 'image/png',
+        data: toPng(dots, 2).split(',')[1],
+      })),
+    );
+    expect(pick.prompt).toMatch(/^You are the art director/);
+    expect(pick.prompt).toContain('"Norwegian Wood" by Haruki Murakami');
+    expect(pick.prompt).not.toMatch(/MEMORY|LOSS|SNOW|drift|hole cut|thickens/);
+    expect(pick.prompt).not.toContain('THE MEDIUM');
+    expect(steps[1].data).toMatchObject({ concept: 'LOSS' });
+    expect(steps[1].data?.front_art).toBe(toPng(turned(mass)));
+
+    // revise: the designer gets its program, the picture and the verdict
+    const [revise] = calls('revise');
+    expect(revise.prompt).toContain(
+      `This is your program for the piece LOSS (A mass with a hole cut in it.):\n\n${MASS}`,
+    );
+    expect(revise.prompt).toContain(
+      'What is weak: It is polite.\nWhat to change: Make it risk something.',
+    );
+    expect(revise.images).toEqual([pick.images?.[1]]);
+    expect(steps[2].data?.front_art).toBe(toPng(turned(mass))); // still the pick
+
+    // judge: the piece and its revision, side by side
+    const both = await draw(BOTH);
+    expect(judge.images).toEqual([
+      pick.images?.[1],
+      { mimeType: 'image/png', data: toPng(both, 2).split(',')[1] },
+    ]);
+    expect(judge.prompt).toContain("Picture 2 is the designer's revision");
+    expect(judge.prompt).not.toContain('hole cut');
+
+    // done: the revision, with the back its program draws
+    const last = steps[3];
+    expect(last.data?.front_art).toBe(toPng(turned(both)));
+    expect(last.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
+    expect(last.data?.back_art).not.toBe(toPng(turned(both)));
+    expect(last.state).toEqual({
+      count: 1,
+      current: {
+        key: 'norwegian wood|haruki murakami|',
+        title: 'Norwegian Wood',
+        number: 1,
+        stage: 'done',
+        word: 'LOSS',
+        idea: 'A mass with a hole cut in it.',
+        program: BOTH,
+        verdict: {
+          good: true,
+          weak: 'Nothing.',
+          change: 'Make it risk something.',
+        },
+      },
+    });
+  });
+
+  it('stops at the pick when the art director calls it good', async () => {
+    llm({ verdicts: [verdict(3, true)] });
+    const steps = await generate();
+    expect(steps).toHaveLength(2);
+    expect(steps[1]).toMatchObject({ more: false, data: { concept: 'SNOW' } });
+    expect(steps[1].note).toBeUndefined();
+    // a program that draws one face: the back is the front turned
+    const dots = await draw(DOTS);
+    expect(steps[1].data?.back_art).toBe(toPng(turned(dots)));
+    expect(steps[1].data?.front_art).toBe(toPng(turned(dots)));
+  });
+
+  it('revises twice at most and says so when the art director still has doubts', async () => {
+    llm({
+      verdicts: [
+        verdict(1, false),
+        verdict(2, false, 'Still a pattern.'),
+        verdict(2, false, 'It could serve any book.'),
+      ],
+      revisions: [MASS, BOTH],
+    });
+    const steps = await generate();
+    expect(calls('verdict')).toHaveLength(3);
+    expect(calls('revise')).toHaveLength(2);
+    expect(generateObject).toHaveBeenCalledTimes(6); // the most a Generate makes
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      note: 'Ready, with doubts: It could serve any book.',
+    });
+    expect(steps.at(-1)?.state.current).toMatchObject({
+      program: BOTH,
+      verdict: { good: false },
+    });
+    // the second revision answered the second verdict
+    expect(calls('revise')[1].prompt).toContain(
+      'What is weak: Still a pattern.',
+    );
+  });
+
+  it('keeps the earlier piece when the art director prefers it, or the revision does not draw', async () => {
+    llm({
+      verdicts: [
+        verdict(1, false),
+        verdict(1, false, 'The revision lost its nerve.'),
+      ],
+      revisions: [MASS],
+    });
+    let steps = await generate();
+    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+    expect(steps.at(-1)?.note).toBe(
+      'Ready, with doubts: The revision lost its nerve.',
+    );
+    expect(calls('revise')).toHaveLength(1); // no second revision
+
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, false, 'Flat.')], revisions: [BROKEN] });
+    steps = await generate();
+    expect(calls('verdict')).toHaveLength(1); // nothing to judge
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      note: 'Ready, with doubts: Flat.',
+    });
+    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+  });
+
+  it('leaves out a direction that does not draw, and fails when none does', async () => {
+    const [first, second, third] = DIRECTIONS;
+    llm({
+      verdicts: [verdict(2, true)],
+      directions: [
+        { ...first, program: BROKEN },
+        { ...second, program: BLANK },
+        third,
+      ],
+    });
+    const steps = await generate();
+    expect(steps[0].note).toBe('Drew 1 directions. Choosing one.');
+    const [pick] = calls('verdict');
+    expect(pick.images).toHaveLength(1);
+    expect(pick.prompt).toContain('One picture follows: proposal 1');
+    // the art director's 2 is out of range: the one picture there is wins
+    expect(steps.at(-1)?.data).toMatchObject({ concept: 'SNOW' });
+
+    generateObject.mockReset();
+    llm({
+      directions: [
+        { ...first, program: BROKEN },
+        { ...second, program: BLANK },
+        { ...third, program: 'throw 1' },
+      ],
+    });
+    const written = await prepare({ config, state: {}, ctx });
+    expect(written.more).toBe(true);
+    expect(written.data).toBeUndefined();
+    await expect(
+      prepare({ config, state: written.state, ctx, resume: true }),
+    ).rejects.toThrow(
+      /^No direction could be drawn\. The program failed: SyntaxError/,
+    );
+  });
+
+  it('tells the art director what cannot print, and such a piece is never called good', async () => {
+    const HEAVY = 'rect(0, 0, W, 450);';
+    llm({
+      verdicts: [verdict(1, true), verdict(1, true)],
+      revisions: [`${HEAVY} dot(1, 600);`],
+      directions: [
+        { ...DIRECTIONS[0], program: HEAVY },
+        DIRECTIONS[1],
+        DIRECTIONS[2],
+      ],
+    });
+    const steps = await generate();
+    expect(calls('verdict')[0].prompt).toContain(
+      'Proposal 1: It cannot print as it is: 70% of the field is black.',
+    );
+    expect(calls('revise')[0].prompt).toContain(
+      'It cannot print as it is: 70% of the field is black.',
+    );
+    expect(steps.at(-1)?.state.current).toMatchObject({
+      verdict: { good: false },
+    });
+  });
+
+  it('tries a slow stage again with less thinking, once', async () => {
+    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    const slow = await prepare({ config, state: {}, ctx });
+    expect(slow).toMatchObject({
+      more: true,
+      note: 'Gemini was slow. Trying again with less thinking.',
+    });
+    expect(slow.data).toBeUndefined();
+    expect(slow.state.current).toMatchObject({
+      stage: 'write',
+      thinking: 'low',
     });
 
-    // the same book again: no LLM call, the same drawing
-    const second = await run({ config, state: first.state, ctx });
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(jobs[1].data).toEqual(jobs[0].data);
-    expect(second.state).toEqual(first.state);
+    // a second timeout is the caller's to see
+    await expect(
+      prepare({ config, state: slow.state, ctx, resume: true }),
+    ).rejects.toThrow('Gemini timed out');
 
-    // another book: a new design with the next number
-    generateObject.mockResolvedValue(design('strands'));
-    await run({
-      config: { ...config, title: 'Dune' },
-      state: second.state,
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true)] });
+    const again = await prepare({
+      config,
+      state: slow.state,
       ctx,
+      resume: true,
     });
-    expect(generateObject).toHaveBeenCalledTimes(2);
-    expect(jobs[2].data).toMatchObject({ n: '02' });
+    expect(again.note).toBe('Drew 3 directions. Choosing one.');
+    const done = await prepare({
+      config,
+      state: again.state,
+      ctx,
+      resume: true,
+    });
+    expect(done.more).toBe(false);
+    expect(calls().map((req) => req.thinking)).toEqual(['low', 'low']);
+  });
+
+  it('passes over a model the key cannot use, for the rest of the Generate, and says who answered', async () => {
+    llm({ verdicts: [verdict(1, true)] });
+    const answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (req.model === 'gemini-strong')
+        throw new Error('Gemini 429: no quota');
+      return answer?.(req);
+    });
+    let steps = await generate();
+    // refused once, then not asked again
+    expect(calls().map((r) => r.model)).toEqual([
+      'gemini-strong',
+      'gemini-quick',
+      'gemini-quick',
+    ]);
+    expect(calls()[1].prompt).toBe(calls()[0].prompt);
+    expect(steps.at(-1)?.note).toBe(
+      'Ready. See the preview. Made by gemini-quick: gemini-strong did not answer.',
+    );
+
+    // every model of the slip refused: the account's default model answers
+    generateObject.mockReset();
+    llm({
+      verdicts: [verdict(1, false, 'Flat.'), verdict(2, true)],
+      revisions: [MASS],
+    });
+    const fallback = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (req.model) throw new Error(`Gemini 404: no model ${req.model}`);
+      return fallback?.(req);
+    });
+    steps = await generate();
+    expect(calls().map((r) => r.model)).toEqual([
+      'gemini-strong',
+      'gemini-quick',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(steps.at(-1)?.note).toBe(
+      'Ready. See the preview. Made by the default model: gemini-strong and gemini-quick did not answer.',
+    );
+
+    // any other failure is the caller's to see
+    generateObject.mockReset();
+    generateObject.mockRejectedValue(new Error('Gemini 500: oops'));
+    await expect(prepare({ config, state: {}, ctx })).rejects.toThrow(
+      'Gemini 500',
+    );
+    expect(generateObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('finishes with the piece in hand when a later stage fails', async () => {
+    llm({ verdicts: [verdict(2, false, 'Timid.')] });
+    const answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (kind(req) === 'revise') throw new Error('Gemini 500: oops');
+      return answer?.(req);
+    });
+    const steps = await generate();
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      note: 'Ready, with doubts: Timid.',
+    });
+    expect(steps.at(-1)?.state.current).toMatchObject({ program: MASS });
+  });
+
+  it('a new Generate for the same book asks for other directions, under the same number', async () => {
+    llm({ verdicts: [verdict(2, true)] });
+    const done = (await generate()).at(-1);
+    generateObject.mockClear();
+
+    // resume after the end is a new Generate, not a step
+    const again = await prepare({
+      config,
+      state: done?.state,
+      ctx,
+      resume: true,
+    });
+    expect(calls('write')[0].prompt).toContain(
+      'Your last piece for this book was LOSS: A mass with a hole cut in it. Do not repeat it.',
+    );
+    expect(again.state.current).toMatchObject({ stage: 'pick', number: 1 });
+    expect(again.state.count).toBe(1);
+
+    // another book: the next number, and no mention of the last piece; a
+    // Generate left half done for the first book does not carry over
+    generateObject.mockClear();
+    const other = await prepare({
+      config: {
+        ...config,
+        title: 'Dune',
+        direction: 'the desert, not the worm',
+      },
+      state: again.state,
+      ctx,
+      resume: true,
+    });
+    expect(other.state.current).toMatchObject({
+      stage: 'pick',
+      number: 2,
+      title: 'Dune',
+    });
+    expect(calls('write')[0].prompt).not.toContain('Your last piece');
+    expect(calls('write')[0].prompt).toContain(
+      'The reader asks: the desert, not the worm',
+    );
   });
 
   it('makes whatever the model sends safe to draw and to print', async () => {
-    generateObject.mockResolvedValue({
-      concept: 'inter <b>dependence</b>',
-      short: 'dd-ia!extra',
-      family: 'spirals',
-      count: 40,
-      turn: -3,
-      sway: Number.NaN,
-      taper: 0.25,
-      mark: 'star',
+    generateObject.mockImplementation(async (req: Req) => {
+      if (kind(req) === 'write') {
+        return {
+          directions: [
+            {
+              word: 'inter <b>dependence</b> and more',
+              idea: '  Lines.  ',
+              program: `\`\`\`js\n${LINES}\n\`\`\``,
+            },
+            { word: 7, idea: 'No program.', program: '' },
+            { idea: 'x'.repeat(900), program: 9 },
+            { word: 'FOURTH', idea: 'One more.', program: MASS },
+            { word: 'FIFTH', idea: 'One too many.', program: DOTS },
+          ],
+        };
+      }
+      if (kind(req) === 'verdict') {
+        return { choice: 'the second', good: 'yes', weak: 9, change: null };
+      }
+      return { program: `\`\`\`\n${LINES}\n\`\`\`` };
     });
-    const { ctx, jobs } = fakeCtx();
-    const { state } = await run({
-      config: { title: 'A <i>title</i> & more', author: '', direction: '' },
-      state: {},
-      ctx,
+    const steps = await generate(
+      {},
+      { ...config, title: 'A <i>title</i> & more', author: '' },
+    );
+    // the directions with no program are dropped, three at most are
+    // kept, and a choice that is not a number takes the first picture
+    expect(calls('verdict')[0].images).toHaveLength(3);
+    expect(steps.at(-1)?.data).toMatchObject({
+      concept: 'INTERBDEPENDENCEBA',
+      concept_size: 21,
+      short: 'ITIM',
+      // the title reaches the template escaped, so it prints as text
+      title: 'A &lt;i&gt;title&lt;/i&gt; &amp; more',
     });
-    expect((state.designs as { design: unknown }[])[0].design).toEqual({
-      concept: 'INTERBDEPENDENCEB',
-      short: 'DDIAE',
-      family: 'strands',
-      count: 1,
-      turn: 0,
-      sway: 0.5,
-      taper: 0.25,
-      mark: 'none',
-    });
-    // the title reaches the template escaped, so it prints as text
-    expect(jobs[0].data.title).toBe('A &lt;i&gt;title&lt;/i&gt; &amp; more');
+    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+    expect(
+      [
+        'The Old Man and the Sea',
+        'Dune',
+        'Designing Data-Intensive Applications',
+        '',
+      ].map(shortOf),
+    ).toEqual(['OMS', 'DUNE', 'DDIA', 'BOOK']);
   });
 
-  it('fails without a title, before any LLM call', async () => {
-    const { ctx, jobs } = fakeCtx();
+  it('prepare fails without a title, before any LLM call', async () => {
     await expect(
-      run({
-        config: { title: '  ', author: '', direction: '' },
-        state: {},
-        ctx,
-      }),
+      prepare({ config: { ...config, title: '  ' }, state: {}, ctx }),
     ).rejects.toThrow('Type a title');
     expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it('run prints the stored sample, with no LLM call', async () => {
+    llm({ verdicts: [verdict(1, true)] });
+    const done = (await generate()).at(-1);
+    generateObject.mockClear();
+
+    // slips.prepare stored the data as the template's sample
+    const { ctx, jobs } = fakeCtx({ ...reference, data: done?.data ?? {} });
+    const { state } = await run({ config, state: done?.state, ctx });
+    expect(generateObject).not.toHaveBeenCalled();
+    expect(jobs).toEqual([
+      {
+        template: reference.template,
+        data: done?.data,
+        name: 'Bookmark: Norwegian Wood',
+      },
+    ]);
+    expect(state).toEqual(done?.state);
+  });
+
+  it('run refuses before anything was generated', async () => {
+    const { ctx, jobs } = fakeCtx();
+    await expect(run({ config, state: {}, ctx })).rejects.toThrow(
+      'Generate a design first.',
+    );
     expect(jobs).toHaveLength(0);
   });
 });
 
 describe('the Bookmark template', () => {
-  it('holds the sample the builder script writes', () => {
-    expect(reference.data).toEqual(bookmarkData(sample));
-  });
-
-  it.each(
-    FAMILIES,
-  )('%s: strict black and white, printed dot for dot inside the height limit', {
-    timeout: 60_000,
-  }, async (family) => {
-    const data = bookmarkData({
-      title: 'Designing Data-Intensive Applications',
-      number: 7,
-      design: { ...design(family), concept: 'INTERDEPENDENCE' },
-    });
-    const front = inkOf(data.front_art);
-    const back = inkOf(data.back_art);
-    for (const art of [front, back]) {
-      expect([art.width, art.height]).toEqual([248, 640]);
-      expect(art.gray).toBe(0);
-      expect(art.bits.reduce((n, b) => n + b, 0)).toBeGreaterThan(2000);
-    }
-
-    const out = await renderToEscpos(reference.template, data);
-    expect(out.encoding.mode).toBe('raster');
-    expect(out.height).toBeLessThanOrEqual(2400);
-    expect(out.height).toBeGreaterThan(2368); // the tab's foot is on the print
-
-    // each drawing where the template places it: the front at the head of
-    // the strip, the back 294 rows into the second face
-    const printed = PNG.sync.read(out.preview);
-    const differs = (art: typeof front, left: number, top: number) => {
-      let n = 0;
-      for (let y = 0; y < art.height; y++) {
-        for (let x = 0; x < art.width; x++) {
-          const ink =
-            printed.data[((top + y) * printed.width + left + x) * 4] === 0;
-          if (ink !== (art.bits[y * art.width + x] === 1)) n++;
-        }
-      }
-      return n;
-    };
-    expect(differs(front, 4, 186)).toBe(0);
-    expect(differs(back, 4, 1120 + 294)).toBe(0);
+  it('holds the sample the builder script writes', async () => {
+    expect(reference.data).toEqual(await sampleData());
   });
 });
 
-describe('slips.run', () => {
+describe('slips.prepare and slips.run', () => {
   async function registered() {
     const id = `owner-${randomUUID()}`;
     const caller = userCaller({ userId: id, role: 'user' });
     await slipsRegister(caller);
     return { id, caller };
   }
+  type Stored = { name: string; data: Record<string, unknown> };
+  const stored = async (caller: ReturnType<typeof userCaller>) =>
+    ((await templatesList(caller)) as Stored[]).find(
+      (t) => t.name === reference.name,
+    );
 
-  it('runs a slip that prints on request with its saved settings, and records the run', async () => {
+  it("prepare stores each stage's piece as the template's sample; run prints the last", async () => {
     const a = await registered();
     const { module } = await slipsGet(a.caller, { id: 'bookmark' });
-    expect(module.onRequest).toBe(true);
+    expect(module).toMatchObject({ onRequest: true, prepares: true });
 
     await slipsSaveConfig(a.caller, {
       id: 'bookmark',
       config: { title: 'Mere Christianity', author: 'C. S. Lewis' },
     });
-    generateObject.mockResolvedValue(design('converge'));
+    llm({ verdicts: [verdict(2, false), verdict(2, true)], revisions: [BOTH] });
+
+    expect(await slipsPrepare(a.caller, { id: 'bookmark' })).toEqual({
+      prepared: 'bookmark',
+      more: true,
+      note: 'Drew 3 directions. Choosing one.',
+    });
+    // nothing printed; the first direction is on show already
+    expect(await jobsList(a.caller)).toHaveLength(0);
+    expect((await stored(a.caller))?.data).toMatchObject({
+      concept: 'MEMORY',
+      short: 'MC',
+      n: '01',
+    });
+
+    // the page calls again until the slip has no more to do
+    const answers = [];
+    for (let n = 0; n < 8 && (answers.at(-1)?.more ?? true); n++) {
+      answers.push(
+        await slipsPrepare(a.caller, { id: 'bookmark', resume: true }),
+      );
+    }
+    expect(answers).toEqual([
+      { prepared: 'bookmark', more: true, note: 'Chose LOSS. Revising it.' },
+      {
+        prepared: 'bookmark',
+        more: true,
+        note: 'Revised. Judging the revision.',
+      },
+      { prepared: 'bookmark', more: false },
+    ]);
+    const both = await draw(BOTH);
+    expect((await stored(a.caller))?.data).toMatchObject({
+      concept: 'LOSS',
+      front_art: toPng(turned(both)),
+      back_art: toPng(await draw(BOTH, { back: true })),
+    });
 
     expect(await slipsRun(a.caller, { id: 'bookmark' })).toEqual({
       ran: 'bookmark',
     });
+    expect(generateObject).toHaveBeenCalledTimes(4);
     expect(await jobsList(a.caller)).toMatchObject([
       {
         name: 'Bookmark: Mere Christianity',
@@ -281,37 +978,64 @@ describe('slips.run', () => {
     const record = await getPlugin(a.id, 'bookmark');
     expect(record.lastRunAt).toEqual(expect.any(String));
     expect(record.lastError).toBeNull();
-    expect(record.state.designs).toHaveLength(1);
+    // the finished state is small: no pictures are kept in it
+    expect(JSON.stringify(record.state).length).toBeLessThan(2000);
+  });
 
-    // a reprint: the kept design, no second LLM call
-    await slipsRun(a.caller, { id: 'bookmark' });
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(await jobsList(a.caller)).toHaveLength(2);
+  it('a step with nothing to show leaves the stored sample as it was', async () => {
+    const a = await registered();
+    await slipsSaveConfig(a.caller, {
+      id: 'bookmark',
+      config: { title: 'Dune' },
+    });
+    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    expect(await slipsPrepare(a.caller, { id: 'bookmark' })).toEqual({
+      prepared: 'bookmark',
+      more: true,
+      note: 'Gemini was slow. Trying again with less thinking.',
+    });
+    expect((await stored(a.caller))?.data).toEqual(reference.data);
   });
 
   it("answers with the slip's own failure and keeps it on the record", async () => {
     const a = await registered();
     await expect(slipsRun(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
       code: 'unavailable',
+      message: 'Generate a design first.',
+    });
+    await expect(
+      slipsPrepare(a.caller, { id: 'bookmark' }),
+    ).rejects.toMatchObject({
+      code: 'unavailable',
       message: expect.stringContaining('Type a title'),
     });
     const record = await getPlugin(a.id, 'bookmark');
     expect(record.lastError).toContain('Type a title');
     expect(await jobsList(a.caller)).toHaveLength(0);
+    // a failed prepare leaves the stored sample alone
+    expect((await stored(a.caller))?.data).toEqual(reference.data);
   });
 
-  it('refuses a slip that is off, a module with no run, and an unknown id', async () => {
+  it('refuses a slip that is off, a module without the step, and an unknown id', async () => {
     const a = await registered();
     await slipsSetEnabled(a.caller, { id: 'bookmark', enabled: false });
-    await expect(slipsRun(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
-      code: 'invalid',
-    });
+    for (const op of [slipsPrepare, slipsRun]) {
+      await expect(op(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await expect(
+        op(a.caller, { id: 'message-ingest' }),
+      ).rejects.toMatchObject({
+        code: 'not_found',
+      });
+      await expect(op(a.caller, { id: 'nope' })).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    }
+    // a module with run but no prepare
     await expect(
-      slipsRun(a.caller, { id: 'message-ingest' }),
+      slipsPrepare(a.caller, { id: 'morning-brief' }),
     ).rejects.toMatchObject({ code: 'not_found' });
-    await expect(slipsRun(a.caller, { id: 'nope' })).rejects.toMatchObject({
-      code: 'not_found',
-    });
     expect(generateObject).not.toHaveBeenCalled();
   });
 });

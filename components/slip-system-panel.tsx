@@ -11,16 +11,19 @@
 // The switch acts at once (SlipSwitch). The fields save together with
 // the Save key that closes the last plate (POST /api/slips/config), which
 // also works out the next run. Invalid input saves nothing and prints a
-// red line beside the key, naming the field by its label.
+// red line beside the key, naming the field by its label. Edited fields
+// are also saved when a key that works from the saved settings asks
+// (useSlipDraft: the Generate key).
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Slip } from '@/app/_lib/slip-data';
 import { Plate, PlateTitle } from '@/components/hardware/kit/body';
 import { Note } from '@/components/hardware/kit/engraved';
 import { Field } from '@/components/hardware/kit/field';
 import { Key, KeyWell } from '@/components/hardware/kit/keys';
 import { Row, Rows, RowText } from '@/components/hardware/kit/sheet';
+import { useSlipDraft } from '@/components/slip-draft';
 import { SlipSwitch } from '@/components/slip-switch';
 import { cn } from '@/components/utils';
 
@@ -54,10 +57,12 @@ export function SlipSystemPanel({ slip }: { slip: Slip }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const fields = slip.fields || [];
 
   const set = (key: string, value: string) => {
     setSaved(false);
+    setDirty(true);
     setValues((v) => ({ ...v, [key]: value }));
   };
 
@@ -74,7 +79,8 @@ export function SlipSystemPanel({ slip }: { slip: Slip }) {
     return `${sentence(text)} Not saved.`;
   }
 
-  async function save() {
+  // true when the settings were saved
+  async function save(): Promise<boolean> {
     setSaving(true);
     setError('');
     setSaved(false);
@@ -90,16 +96,29 @@ export function SlipSystemPanel({ slip }: { slip: Slip }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ? plainError(data.error) : 'Not saved. Try again.');
-        return;
+        return false;
       }
       setSaved(true);
+      setDirty(false);
       router.refresh();
+      return true;
     } catch {
       setError('No connection. Try again.');
+      return false;
     } finally {
       setSaving(false);
     }
   }
+
+  // A key that works from the saved settings saves edited fields first.
+  const draft = useSlipDraft();
+  const saveIfEdited = useRef<() => Promise<boolean>>(async () => true);
+  useEffect(() => {
+    saveIfEdited.current = async () => (dirty ? save() : true);
+  });
+  useEffect(() => {
+    draft.register(() => saveIfEdited.current());
+  }, [draft]);
 
   const hasSchedule =
     slip.scheduleType === 'at' || slip.scheduleType === 'every';

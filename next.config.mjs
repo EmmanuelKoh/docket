@@ -12,6 +12,9 @@
 //     loads TTFs from render/fonts, both with fs at runtime, so they must
 //     be traced into the deployed function bundles. Keys match as
 //     substrings: '/slips' also covers /api/slips/*.
+//   - The Bookmark slip runs the model's drawing program inside QuickJS
+//     (plugins/bookmark-draw.js). The engine stays external and is traced
+//     into the one route that draws.
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -30,6 +33,8 @@ const nextConfig = {
     'liquidjs',
     'node-ical',
     'pngjs',
+    'quickjs-emscripten-core',
+    '@jitl/quickjs-wasmfile-release-sync',
     'satori',
     'satori-html',
   ],
@@ -48,6 +53,13 @@ const nextConfig = {
     '/api/jobs/reprint': ['./render/fonts/**'],
     '/api/slips/print-test': ['./render/fonts/**'],
     '/api/slips/run': ['./render/fonts/**'],
+    // The Bookmark slip's sandbox: the engine is imported only when a
+    // program is drawn, and it reads its .wasm from beside its own code.
+    '/api/slips/prepare': [
+      './node_modules/quickjs-emscripten-core/**',
+      './node_modules/@jitl/quickjs-wasmfile-release-sync/**',
+      './node_modules/@jitl/quickjs-ffi-types/**',
+    ],
   },
   // The kit's sprites (public/hardware/*.png) are cached for good: a page
   // load then sends no request for them, and each request counts against

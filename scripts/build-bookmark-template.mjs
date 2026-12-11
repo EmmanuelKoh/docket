@@ -1,12 +1,12 @@
 // Builder for reference/bookmark-templates.json: the Bookmark template and
-// its sample data, whose two drawings come from the bookmark module's own
-// drawing code. Run: node scripts/build-bookmark-template.mjs
+// its sample data, whose artwork the bookmark module's sample program
+// draws. Run: node scripts/build-bookmark-template.mjs
 //
 // The print is one strip, 576 dots wide and 2368 rows long. Only its left
 // half is printed: the front face upside down at the head, the back face
 // below it, then the tab. The right half stays blank and folds inside.
 import fs from 'node:fs';
-import { bookmarkData, sample } from '../plugins/bookmark.js';
+import { sampleData } from '../plugins/bookmark.js';
 
 const FACE = 1120; // rows in a face (140 mm)
 const dashes = (left, top, count) => `{% for i in (1..${count}) %}<div style="display:flex;position:absolute;left:{{ i | minus: 1 | times: 16 | plus: ${left} }}px;top:${top}px;width:8px;height:2px;background:#000"></div>{% endfor %}`;
@@ -52,8 +52,8 @@ const template = `<div style="display:flex;position:relative;width:576px;height:
   <div style="display:flex;position:absolute;left:40px;top:${2 * FACE + 30}px;width:176px;height:30px;align-items:center;justify-content:center;font-family:Mono;font-size:15px;transform:rotate(180deg)">{{ short }}</div>
 </div>`;
 
-const data = bookmarkData(sample);
+const data = await sampleData();
 
-const out = [{ name: 'Bookmark', template, data }];
+const out = [{ name: 'Folded Bookmark', template, data }];
 fs.writeFileSync(new URL('../reference/bookmark-templates.json', import.meta.url), `${JSON.stringify(out, null, 2)}\n`);
 console.log(`wrote reference/bookmark-templates.json (template ${template.length} chars)`);

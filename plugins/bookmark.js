@@ -1,22 +1,40 @@
 // plugins/bookmark.js — a bookmark for the book you name, as a plugin.
 //
-// It runs on request (the Print key on its Slips page, slips.run): no
-// schedule, no messages. One run reads the title, author and direction from
-// config, asks the LLM (through ctx.llm) for a design, draws it and prints
-// one strip with the Bookmark template.
+// It works on request, in two steps, from its Slips page: no schedule, no
+// messages.
+// - Generate (slips.prepare -> prepare): reads the title, author and
+//   direction from config and has the LLM (through ctx.llm) make the
+//   artwork for that book. The strip becomes the stored sample of the
+//   slip's template, so the slip's preview shows it. Each press makes a new
+//   piece; pressing again for the same book asks for other directions.
+// - Print (slips.run -> run): prints the template with that stored sample.
+//   What the preview shows is what prints. No LLM call.
 //
-// The design is a concept word, a short code, one of four drawing families
-// and four numbers between 0 and 1 that shape the drawing. The LLM chooses
-// among drawings this file knows how to make; it writes no drawing code, so
-// every reply prints. A design is kept in state under its title, author and
-// direction: the same book prints the same drawing, and a reprint makes no
-// LLM call.
+// The model makes the artwork by writing a program that draws it dot by
+// dot (plugins/bookmark-kit.js is the kit it draws with). The program runs
+// in a sandbox that can reach nothing (plugins/bookmark-draw.js). The brief
+// below gives the model principles of judgment and the facts of the paper.
+// It sets no style: a brief that asked for restraint in a medium of thin
+// lines got twelve polite drawings that looked alike.
 //
-// The drawings are line art for a 203 dpi thermal head: every line is at
-// least 2 dots wide and stops before it would touch its neighbour. Each is
-// rasterised here to strict black and white and handed to the template as
-// a data: PNG, so the dots that print are the dots drawn (a vector path
-// would be anti-aliased and dithered by the renderer).
+// Generate is a designer and an art director, played by the same model in
+// separate calls:
+//   write   the designer makes three directions that differ in kind, each
+//           a finished program
+//   pick    the art director sees only the book's title and the three
+//           pictures, chooses one, and says what is weak in it
+//   revise  the designer answers that with a new program
+//   judge   the art director sees the piece and its revision and chooses;
+//           if it is still not good, revise and judge once more
+// The art director never reads the designer's notes, so a piece cannot
+// pass on its explanation. Nothing prints that the art director has not
+// looked at, and its last verdict goes on the status line: when it has
+// doubts, the owner knows to generate again.
+//
+// The route that runs this has 60 seconds and an LLM call may take 45 of
+// them, so each request does one stage (slips.prepare's `more` has the
+// page call again). Drawing is cheap and is fitted in around the call. A
+// Generate is three to six calls.
 //
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
@@ -24,13 +42,21 @@
 // The tab at the foot wraps around the front and tucks into its slit.
 //
 // Config (editable from the Slips page):
-//   title      the book's title
-//   author     its author (optional)
-//   direction  what the drawing should say, in your words (optional)
+//   title        the book's title
+//   author       its author (optional)
+//   direction    what you want of the piece, in your words (optional)
+//   geminiModel  the models that may design, best first, with commas
+//                between. This job needs judgement, so the list starts
+//                with the strongest Gemini. A model the key cannot use (no
+//                such model, no access, no quota left) is passed over for
+//                the next, and the account's default model comes last. A
+//                free key has no quota for the Pro model and a small daily
+//                one for Flash, so a Generate is at most six calls.
 
-import zlib from 'node:zlib';
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
+import { draw, MAX_PROGRAM, measure, pack, toPng, turned, unpack } from './bookmark-draw.js';
+import { GUIDE } from './bookmark-kit.js';
 
 export const id = 'bookmark';
 
@@ -43,269 +69,133 @@ export const meta = {
 
 export const defaults = {
   enabled: true,
-  config: { title: '', author: '', direction: '' },
+  config: { title: '', author: '', direction: '', geminiModel: 'gemini-3.1-pro-preview, gemini-3.6-flash' },
 };
 
-export const templates = ['Bookmark'];
+export const configLabels = { geminiModel: 'gemini models' };
 
-// ---- the design the LLM returns ----
+// Not plain "Bookmark": an owner may already have a template of that name,
+// and a slip prints with whatever stored template carries its name.
+export const templates = ['Folded Bookmark'];
 
-export const FAMILIES = ['strands', 'converge', 'rings', 'horizons'];
-const MARKS = ['none', 'cross', 'dot'];
+// ---- the brief ----
 
-const Design = z.object({
-  concept: z.string().describe('One English word for the idea the book turns on. Capitals, no spaces.'),
-  short: z.string().describe('A code for the title: 2 to 5 capital letters.'),
-  family: z.enum(FAMILIES).describe('Which drawing fits the concept.'),
-  count: z.number().describe('0 to 1. How many lines: 0 is sparse, 1 is dense.'),
-  turn: z.number().describe('0 to 1. See the family for what it turns.'),
-  sway: z.number().describe('0 to 1. See the family for what it sways.'),
-  taper: z.number().describe('0 to 1. See the family for what it tapers.'),
-  mark: z.enum(MARKS).describe('A mark at the centre of a converge drawing. Use none for the other families.'),
+const OBJECT = `THE OBJECT
+A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
+printer. The top of its front carries the book's title and one word. Below them
+is the field for the artwork: 31 mm wide and 80 mm tall. The back carries the
+word and the artwork again.
+It is held in the hand and seen at reading distance, at its real size. It lives
+in a book for weeks. Then someone keeps it or throws it away.`;
+
+const ASKED = `WHAT IS ASKED
+A piece of graphic art that belongs to this book. Not decoration, and not an
+illustration of the title. An object a reader would keep after the book is
+finished.`;
+
+const READING = `READING THE BOOK
+- Work from the book's substance: what it argues or what happens to its people,
+  how it is built, its tensions, its temper, its time and place.
+- Look past the first association of the title and the subject. The whale for
+  Moby-Dick is a default, and a default is not a decision. The tie to the book
+  may be abstract, literal, symbolic, structural or mathematical. It may be
+  plain at once or found slowly. Do not force one.
+- An image taken from the text, a thing or a place or a count, can carry the
+  book when it holds what the book turns on. When it only names something in
+  the book, it is an illustration.
+- Give away nothing about how the book ends.
+- If you do not know the book, work from its title and author and do not
+  pretend.`;
+
+const JUDGMENT = `JUDGMENT
+- Find an idea worth making before anything is drawn. Consider directions that
+  differ in kind: another idea, another visual language. Not three versions of
+  the first thought.
+- Decide composition, proportion, rhythm, scale, contrast, density, empty space
+  and texture on purpose. Every part needs a reason to be there.
+- Neither sparseness nor richness is a virtue. Choose what the idea needs.
+- The commonest failure is the polite pattern: even, balanced, pleasant, and
+  like a thousand others. It offends no one and no one keeps it. A piece needs
+  a reason to be looked at twice: a tension, a surprise, a risk taken.
+- Use the whole range the medium has: mass against line, large against small,
+  crowded against empty, order against its breaking, solid black against bare
+  paper.
+- No house style. Two books get the same kind of picture only if they are the
+  same kind of book.
+- Do not mistake minimalism for sophistication, complexity for craft, or
+  symbolism for depth. Do not spend effort on explaining. A strong piece
+  survives the removal of its explanation.`;
+
+const MATERIAL = `THE MATERIAL
+- One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
+  as a texture: stipple, hatching, a field of dots.
+- Print runs darker than the screen. A dot texture darker than half tone fuses
+  to black. Light textures hold. Solid black prints solid and strong, but a
+  field more than 60% black scorches and curls the paper.
+- The finest line that prints well is 2 dots wide. A lone dot is faint. A
+  white line cut into black needs 3 dots to stay open. Lines packed closer
+  than 4 dots, centre to centre, fuse into grey.
+- The field is tall and narrow, five to two, and small. Judge the piece at
+  31 mm wide, not enlarged.
+- The paper is thin and cheap, and the print fades in a few years.`;
+
+const MEDIUM = `THE MEDIUM
+You write a program in JavaScript that draws the artwork dot by dot. The
+program is a list of statements. It may use the language, Math, and these
+and nothing else:
+${GUIDE}
+There is no text: no letters and no numerals. The program must finish in two
+seconds: one or two passes over every dot of the field with light arithmetic,
+or about a million steps of a simulation. It may be ${MAX_PROGRAM} characters long.
+
+Program whatever the idea needs: constructions, growth, flow, packing,
+tilings, simulations, fields, recursion, chance, hatching, stipple, the plot of
+a function, a structure taken from the shape of the book itself. These are
+possibilities, not a list to choose from. What is interesting as mathematics
+is not thereby good as a picture.
+
+The program runs once for each face, from the same start. Use back to make
+the back a counterpart of the front: a variation, a reverse, a later state.
+Draw it upright. If the program never reads back, the back is the front
+turned top to foot.`;
+
+export const BRIEF = [
+  'You make the artwork for a bookmark, for one book.',
+  OBJECT, ASKED, READING, JUDGMENT, MATERIAL,
+].join('\n\n');
+
+const DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
+judge finished pictures. You have not seen the designer's notes and you do not
+want them: a piece must stand without its explanation.
+
+Look at each picture as the object it will be, 31 mm wide in a reader's hand.
+Ask whether it belongs to this book, whether its composition was decided or
+only filled in, and whether a reader would keep it. Refuse the polite pattern,
+the stock image, clip art, the diagram, and anything that could serve any book.
+Do not praise. Say what is weak.`;
+
+// ---- what the LLM returns ----
+
+const PROGRAM = 'The whole program: JavaScript statements, with no fences around them.';
+const Directions = z.object({
+  directions: z.array(z.object({
+    word: z.string().describe('One plain English noun, in capitals, for what the piece is about. It is printed above the artwork.'),
+    idea: z.string().describe('What is drawn and how it sits in the field, in one plain sentence. No praise, and nothing about what it means.'),
+    program: z.string().describe(PROGRAM),
+  })).describe('Three directions that differ in kind.'),
 });
-
-const PROMPT = `You design a bookmark for one book. The bookmark carries one word, the concept
-the book turns on, and one line drawing that shows that concept. Choose the
-word first, then the drawing that fits it.
-
-There are four drawings. Each takes four numbers from 0 to 1.
-
-strands: a bundle of paths that run down the page, cross and part again.
-  For books about systems, relations, dependence, exchange.
-  count: how many paths. turn: how often the bundle crosses over itself.
-  sway: how far the whole bundle swings from side to side.
-  taper: how far out of step the paths are with each other.
-
-converge: lines from the top and from the bottom that draw in to one axis,
-  with an opening between them. For books about faith, argument, focus, a
-  single answer.
-  count: how many lines. turn: how late they draw in (0 early, 1 late).
-  sway: how tall the opening is. taper: not used, give 0.5.
-  mark: what stands in the opening. A cross only for a Christian book.
-
-rings: closed uneven rings around a centre, with a gap, like the rings of a
-  tree or the grooves of a record. For books about memory, time, growth,
-  loss.
-  count: how many rings. turn: where the gap sits around the ring.
-  sway: how uneven the rings are. taper: how many lobes the unevenness has.
-
-horizons: level lines that grow shorter and calmer down the page until
-  almost nothing is left. For books about silence, rest, the sea, endings.
-  count: how many lines. turn: how many swells cross each line.
-  sway: how high the swells are. taper: how fast the lines shorten.
-
-Examples:
-"Designing Data-Intensive Applications" by Martin Kleppmann:
-  INTERDEPENDENCE, DDIA, strands, count 0.67, turn 0.5, sway 0.6, taper 0.5, mark none
-"Mere Christianity" by C. S. Lewis:
-  CONVERGENCE, MERE, converge, count 0.67, turn 0.5, sway 0.4, taper 0.5, mark cross
-"Norwegian Wood" by Haruki Murakami:
-  RECOLLECTION, WOOD, rings, count 0.8, turn 0.1, sway 0.5, taper 0.5, mark none
-"Into the Quiet":
-  STILLNESS, QUIET, horizons, count 0.55, turn 0.5, sway 0.55, taper 0.5, mark none
-
-Do not reuse an example's numbers unless the book is that example. Let the
-numbers follow the book: a restless book sways more, a spare book has fewer
-lines.`;
-
-// What the model sent, made safe to draw and to print: the numbers clamped
-// to 0..1, the words reduced to capitals.
-function normalize(raw) {
-  const unit = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
-  const caps = (s, max, fallback) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, max) || fallback;
-  return {
-    concept: caps(raw.concept, 18, 'READING'),
-    short: caps(raw.short, 5, 'BOOK'),
-    family: FAMILIES.includes(raw.family) ? raw.family : 'strands',
-    count: unit(raw.count),
-    turn: unit(raw.turn),
-    sway: unit(raw.sway),
-    taper: unit(raw.taper),
-    mark: MARKS.includes(raw.mark) ? raw.mark : 'none',
-  };
-}
-
-// ---- a 1-bit canvas ----
-
-const ART_W = 248; // the drawing's box on a face, in dots
-const ART_H = 640;
-
-function makeCanvas(w, h) {
-  const ink = new Uint8Array(w * h);
-  const dot = (x, y) => {
-    if (x >= 0 && y >= 0 && x < w && y < h) ink[y * w + x] = 1;
-  };
-  // a square brush of `size` dots, centred on the point
-  const stamp = (x, y, size) => {
-    const x0 = Math.round(x - size / 2);
-    const y0 = Math.round(y - size / 2);
-    for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) dot(x0 + dx, y0 + dy);
-  };
-  return {
-    w, h, ink,
-    line(points, size) {
-      for (let i = 1; i < points.length; i++) {
-        const [ax, ay] = points[i - 1];
-        const [bx, by] = points[i];
-        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay)) * 2));
-        for (let s = 0; s <= steps; s++) stamp(ax + ((bx - ax) * s) / steps, ay + ((by - ay) * s) / steps, size);
-      }
-    },
-    disc(cx, cy, r) {
-      for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
-        for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
-          if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) dot(x, y);
-        }
-      }
-    },
-    rect(x, y, rw, rh) {
-      for (let dy = 0; dy < rh; dy++) for (let dx = 0; dx < rw; dx++) dot(Math.round(x) + dx, Math.round(y) + dy);
-    },
-  };
-}
-
-// The canvas as a 1-bit grayscale PNG data: URL, turned upside down when
-// asked (the front face is printed that way).
-function toPng({ w, h, ink }, upsideDown) {
-  const stride = Math.ceil(w / 8) + 1; // a filter byte, then the packed row
-  const rows = Buffer.alloc(stride * h, 0);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const on = upsideDown ? ink[(h - 1 - y) * w + (w - 1 - x)] : ink[y * w + x];
-      if (!on) rows[y * stride + 1 + (x >> 3)] |= 0x80 >> (x & 7); // 1 is white
-    }
-  }
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-    const out = Buffer.alloc(body.length + 8);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
-    return out;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(w, 0);
-  head.writeUInt32BE(h, 4);
-  head[8] = 1; // bit depth; colour type 0 (gray), default compression, filter and interlace follow as zeros
-  const png = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', head),
-    chunk('IDAT', zlib.deflateSync(rows, { level: 9 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-  return `data:image/png;base64,${png.toString('base64')}`;
-}
-
-// ---- the four drawings ----
-// Each draws into a box centred on cx, from y0 down h, half-width hw. The
-// verso is the same drawing a step on: a shifted phase, a softer power, the
-// gap moved, the taper reversed.
-
-const lerp = (a, b, t) => a + (b - a) * t;
-
-function drawStrands(c, d, verso, cx, y0, h, hw) {
-  const n = Math.round(lerp(6, 12, d.count));
-  const turns = lerp(0.5, 1.5, d.turn);
-  const wobble = hw * lerp(0, 0.3, d.sway);
-  const step = lerp(0, 0.45, d.taper);
-  const spread = (hw - wobble) / ((n - 1) / 2 || 1);
-  const phase = verso ? Math.PI / 3 : 0;
-  for (let i = 0; i < n; i++) {
-    const at = t => cx + (i - (n - 1) / 2) * spread * Math.cos(2 * Math.PI * turns * t + phase)
-      + wobble * Math.sin(4 * Math.PI * turns * t + i * step);
-    const points = [];
-    for (let j = 0; j <= 400; j++) points.push([at(j / 400), y0 + (h * j) / 400]);
-    c.line(points, i % 3 ? 2 : 4);
-    c.disc(at(0), y0, 4.5);
-  }
-}
-
-function drawConverge(c, d, verso, cx, y0, h, hw) {
-  const n = Math.round(lerp(8, 14, d.count));
-  const power = lerp(0.7, 2, d.turn) * (verso ? 0.55 : 1);
-  const opening = lerp(0.04, 0.12, d.sway);
-  const unit = hw / n;
-  const draw = t => Math.abs(Math.cos(Math.PI * t)) ** power;
-  for (let i = 1; i <= n; i++) {
-    // A line stops where it would come within 4 dots of its neighbour;
-    // every second one runs on, then every fourth.
-    let keep = 1;
-    while (i % (keep * 2) === 0) keep *= 2;
-    for (const side of [-1, 1]) {
-      for (const fromFoot of [false, true]) {
-        const points = [];
-        for (let j = 0; j <= 240; j++) {
-          const t = fromFoot ? 1 - j / 480 : j / 480;
-          if (unit * keep * draw(t) < 4.2 || Math.abs(t - 0.5) < opening) break;
-          points.push([cx + side * i * unit * draw(t), y0 + h * t]);
-        }
-        if (points.length > 1) c.line(points, 2);
-      }
-    }
-  }
-  const mid = y0 + h / 2;
-  if (d.mark === 'cross') {
-    const arm = hw * 0.27;
-    c.rect(cx - 2.5, mid - arm * 1.75, 5, Math.round(arm * 3.5));
-    c.rect(cx - arm, mid - arm * 0.62, Math.round(arm * 2), 5);
-  } else if (d.mark === 'dot') {
-    c.disc(cx, mid, 7);
-  }
-}
-
-function drawRings(c, d, verso, cx, y0, h, hw) {
-  const n = Math.round(lerp(12, 24, d.count));
-  const gapAt = d.turn * 2 * Math.PI + (verso ? -0.44 : 0);
-  const uneven = lerp(0, 2, d.sway);
-  const lobes = 3 + Math.round(d.taper * 4);
-  const cy = y0 + h / 2;
-  for (let i = 1; i <= n; i++) {
-    const points = [];
-    for (let j = 0; j <= 320; j++) {
-      if (j < 10 + (i % 5) || j > 310 - (i % 7)) continue; // the gap
-      const a = (j / 320) * 2 * Math.PI + gapAt;
-      const r = i / n;
-      const warp = 1 + uneven * (0.037 * Math.sin(a * lobes + (i * 7.4) / n) + 0.027 * Math.cos(a * (lobes * 2 - 1) + (i * 3.5) / n));
-      points.push([cx + hw * 0.92 * r * Math.cos(a) * warp, cy + (h / 2) * 0.96 * r * Math.sin(a) * warp]);
-    }
-    c.line(points, i % 5 ? 2 : 4);
-  }
-  c.disc(cx, cy, 5);
-}
-
-function drawHorizons(c, d, verso, cx, y0, h, hw) {
-  const n = Math.round(lerp(36, 60, d.count));
-  const swells = lerp(1, 5, d.turn);
-  const height = lerp(0, 14, d.sway);
-  const power = lerp(1, 2.6, d.taper);
-  for (let i = 0; i < n; i++) {
-    const t = i / (n - 1);
-    const a = (verso ? t : 1 - t) ** power;
-    const length = 10 + (2 * hw - 10) * a;
-    const y = y0 + h * t;
-    const points = [];
-    for (let j = 0; j <= 160; j++) {
-      const u = j / 160;
-      points.push([cx - length / 2 + u * length, y + height * a * Math.sin(u * Math.PI * swells + t * 4) * Math.sin(u * Math.PI)]);
-    }
-    c.line(points, i % 6 ? 2 : 3);
-  }
-}
-
-const DRAW = { strands: drawStrands, converge: drawConverge, rings: drawRings, horizons: drawHorizons };
-
-// One face's drawing as a data: PNG. The box leaves 10 dots above and below
-// the drawing for line ends and dots.
-export function drawArt(design, { verso = false } = {}) {
-  const canvas = makeCanvas(ART_W, ART_H);
-  DRAW[design.family](canvas, design, verso, ART_W / 2, 10, ART_H - 20, 118);
-  return toPng(canvas, !verso); // the front prints upside down
-}
+const Program = z.object({ program: z.string().describe(PROGRAM) });
+const Verdict = z.object({
+  choice: z.number().describe('The number of the picture you choose.'),
+  good: z.boolean().describe('True only if you would print it as it is and a reader would keep it.'),
+  weak: z.string().describe('What is weak in the one you chose, plainly, in one or two sentences.'),
+  change: z.string().describe('The one change that would do most to lift it.'),
+});
 
 // ---- the print's data ----
 
 // The largest serif size at which the title sets in the room above the
-// drawing: the longest word within the face, and the lines within 150
+// artwork: the longest word within the face, and the lines within 150
 // dots. Widths are estimates (capitals and lowercase of DejaVu Serif), kept
 // wide so the real setting never runs over.
 function titleSize(title) {
@@ -324,56 +214,327 @@ function titleSize(title) {
   return 19;
 }
 
-export function bookmarkData({ title, design, number }) {
+// A code for the title, printed small: the initials of its main words, or
+// the start of a one-word title.
+export function shortOf(title) {
+  const words = title.toUpperCase().split(/[^A-Z0-9]+/).filter(w => w && !['THE', 'A', 'AN', 'AND', 'OF', 'IN', 'ON', 'TO', 'FOR'].includes(w));
+  if (words.length > 1) return words.map(w => w[0]).join('').slice(0, 5);
+  return (words[0] || 'BOOK').slice(0, 4);
+}
+
+const wordOf = s => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 18) || 'READING';
+
+// The template's data for a piece: `front` and `back` are fields of dots.
+export function bookmarkData({ title, word, number, front, back }) {
+  const concept = wordOf(word);
   return {
     n: String(number).padStart(2, '0'),
-    short: design.short,
-    concept: design.concept,
-    concept_size: design.concept.length > 13 ? 21 : 24,
+    short: shortOf(title),
+    concept,
+    concept_size: concept.length > 13 ? 21 : 24,
     title: escapeHtml(title),
     title_size: titleSize(title),
-    front_art: drawArt(design),
-    back_art: drawArt(design, { verso: true }),
+    front_art: toPng(turned(front)),
+    back_art: toPng(back),
   };
 }
 
-// The seeded template's sample (scripts/build-bookmark-template.mjs).
+// The seeded template's sample (scripts/build-bookmark-template.mjs): rows
+// of a calm sea, and one line that will not lie level with them.
 export const sample = {
   title: 'Moby-Dick',
+  word: 'PURSUIT',
   number: 1,
-  design: { concept: 'PURSUIT', short: 'MOBY', family: 'horizons', count: 0.55, turn: 0.5, sway: 0.7, taper: 0.5, mark: 'none' },
+  program: `var horizon = 150;
+for (var k = 0; k < 34; k++) {
+  var y = horizon + 14 * k + 0.16 * k * k;
+  var points = [];
+  for (var x = -4; x <= W + 4; x += 4) points.push([x, y + (1.5 + k * 0.22) * Math.sin(x / (9 + k) + k * 1.7)]);
+  path(points, k % 6 === 0 ? 3 : 2);
+}
+ink(false);
+fill([[150, horizon - 6], [W, 250], [W, H], [70, H]]);
+ink(true);
+fill([[196, 0], [204, 0], [118, H], [96, H]]);
+ink(false);
+line(200, 0, 107, H, 2);
+ink(true);
+disc(back ? 60 : 200, back ? 560 : 70, back ? 26 : 13);`,
 };
 
-// ---- one run ----
+export async function sampleData() {
+  const front = await draw(sample.program);
+  const back = await draw(sample.program, { back: true });
+  return bookmarkData({ ...sample, front, back });
+}
 
-const MAX_KEPT = 40; // designs kept in state, newest last
+// ---- generate, then print ----
 
-export async function run({ config, state, ctx }) {
-  const title = String(config.title ?? '').trim().slice(0, 120);
-  const author = String(config.author ?? '').trim().slice(0, 80);
-  const direction = String(config.direction ?? '').trim().slice(0, 300);
-  if (!title) throw new Error('Type a title in the settings, save, then print.');
+const settings = config => ({
+  title: String(config.title ?? '').trim().slice(0, 120),
+  author: String(config.author ?? '').trim().slice(0, 80),
+  direction: String(config.direction ?? '').trim().slice(0, 300),
+  models: String(config.geminiModel ?? '').split(',').map(m => m.trim()).filter(Boolean).slice(0, 4),
+});
 
-  const tpl = await ctx.getTemplate(templates[0]);
-  if (!tpl) throw new Error(`template "${templates[0]}" not found`);
+const MAX_ROUNDS = 2; // revisions the art director may ask for
+// Gemini's guide for its 3 series says to leave the temperature at 1: lower
+// values can make those models loop or do worse.
+const TEMPERATURE = 1;
+// Time inside one request (the route has 60 seconds, a call up to 45): a
+// call starts only this early, and a drawing (up to 8 seconds) only this
+// early.
+const CALL_BY_MS = 9000;
+const DRAW_BY_MS = 46_000;
 
-  const key = [title, author, direction].join('|').toLowerCase();
-  const designs = Array.isArray(state.designs) ? state.designs : [];
-  let kept = designs.find(d => d.key === key);
-  let count = Number.isInteger(state.count) ? state.count : 0;
-  if (!kept) {
-    const book = `"${title}"${author ? ` by ${author}` : ''}`;
-    const asked = `${PROMPT}\n\nThe book: ${book}.${direction ? `\nThe reader asks: ${direction}` : ''}`;
-    const raw = await ctx.llm.generateObject({ schema: Design, prompt: asked, temperature: 0.4 });
-    count += 1;
-    kept = { key, number: count, design: normalize(raw) };
-    ctx.log(`designed ${book}: ${kept.design.concept}, ${kept.design.family}`);
+const text = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+// A program as the model sent it, without the fences some models add.
+const programOf = raw => text(raw?.program, MAX_PROGRAM + 200).replace(/^```[a-z]*\s*\n/i, '').replace(/\n```\s*$/, '');
+const picture = piece => ({ mimeType: 'image/png', data: toPng(unpack(piece.bits), 2).split(',')[1] });
+const drawn = piece => Boolean(piece.bits);
+const waiting = piece => !piece.bits && !piece.failed;
+
+// One LLM call, by the first of the slip's models the provider lets this
+// key use. A model it refuses (an id it does not know, or one the key has
+// no access to or no quota left for) is out for the rest of this Generate,
+// and the account's default model answers when all are out. cur.by is the
+// model that answered ('' for the default).
+async function ask(job, req) {
+  const { ctx, set, cur } = job;
+  const full = { ...req, temperature: TEMPERATURE, ...(cur.thinking ? { thinking: cur.thinking } : {}) };
+  cur.out ??= [];
+  for (const model of set.models) {
+    if (cur.out.includes(model)) continue;
+    try {
+      const reply = await ctx.llm.generateObject({ ...full, model });
+      cur.by = model;
+      return reply;
+    } catch (err) {
+      if (!/^Gemini (403|404|429)\b/.test(err.message)) throw err;
+      ctx.log(`! model "${model}" did not answer (${err.message.slice(0, 80)}); trying the next`);
+      cur.out.push(model);
+    }
+  }
+  const reply = await ctx.llm.generateObject(full);
+  cur.by = '';
+  return reply;
+}
+
+// Draw what is written and not yet drawn, while there is time.
+async function drawPending({ ctx, cur, started }) {
+  for (const piece of cur.pieces) {
+    if (!waiting(piece) || Date.now() - started > DRAW_BY_MS) continue;
+    const t = Date.now();
+    try {
+      const dots = await draw(piece.program);
+      const seen = measure(dots);
+      if (seen.blocked) piece.failed = seen.problems.join(' ');
+      else Object.assign(piece, { bits: pack(dots), problems: seen.problems });
+    } catch (err) {
+      piece.failed = err.message;
+    }
+    ctx.log(`drew ${piece.word} in ${Date.now() - t} ms${piece.failed ? `: ${piece.failed}` : ''}`);
+  }
+  // The back of the finished piece. A program that never reads `back`
+  // draws one face; so does one whose back fails or cannot print.
+  if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
+    const piece = cur.pieces[0];
+    let back = turned(unpack(piece.bits));
+    if (/\bback\b/.test(piece.program)) {
+      try {
+        const dots = await draw(piece.program, { back: true });
+        if (!measure(dots).blocked) back = dots;
+      } catch (err) {
+        ctx.log(`! the back failed: ${err.message}`);
+      }
+    }
+    cur.back = pack(back);
+    cur.stage = 'done';
+  }
+}
+
+const bookLine = set => `The book: "${set.title}"${set.author ? ` by ${set.author}` : ''}.${set.direction ? `\nThe reader asks: ${set.direction}` : ''}`;
+const cannotPrint = piece => (piece.problems?.length ? `It cannot print as it is: ${piece.problems.join(' ')}` : '');
+
+// The next stage that needs the LLM, if its drawings are ready.
+async function think(job) {
+  const { set, cur } = job;
+  const book = bookLine(set);
+
+  if (cur.stage === 'write') {
+    const reply = await ask(job, {
+      schema: Directions,
+      prompt: [
+        BRIEF,
+        MEDIUM,
+        book,
+        cur.last ? `Your last piece for this book was ${cur.last.word}: ${cur.last.idea} Do not repeat it.` : '',
+        'Make three directions for the artwork that differ in kind, each as a finished program.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    cur.pieces = (Array.isArray(reply?.directions) ? reply.directions : [])
+      .map(d => ({ word: wordOf(d?.word), idea: text(d?.idea, 400), program: programOf(d) }))
+      .filter(d => d.program)
+      .slice(0, 3);
+    if (!cur.pieces.length) throw new Error('The model wrote no program. Generate again.');
+    cur.stage = 'pick';
+    return;
   }
 
-  const data = bookmarkData({ title, design: kept.design, number: kept.number });
-  const job = await ctx.createJob({ template: tpl.template, data, name: `Bookmark: ${title}` });
-  ctx.log(`>> ${templates[0]}: ${job.id}`);
+  if (cur.stage === 'pick') {
+    if (cur.pieces.some(waiting)) return; // the next request goes on drawing
+    const shown = cur.pieces.filter(drawn);
+    if (!shown.length) throw new Error(`No direction could be drawn. ${cur.pieces[0]?.failed ?? ''} Generate again.`);
+    const reply = await ask(job, {
+      schema: Verdict,
+      images: shown.map(picture),
+      prompt: [
+        DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
+        `${shown.length === 1 ? 'One picture follows: proposal 1' : `${shown.length} pictures follow, in order: proposals 1 to ${shown.length}`} for this book's artwork. Each shows the field at two pixels to a dot.`,
+        shown.map((p, n) => (cannotPrint(p) ? `Proposal ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
+        'Choose the strongest.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    const best = shown[Math.min(shown.length, Math.max(1, Math.round(Number(reply.choice) || 1))) - 1];
+    cur.pieces = [best];
+    cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    cur.stage = cur.verdict.good ? 'back' : 'revise';
+    return;
+  }
 
-  const others = designs.filter(d => d.key !== key);
-  return { state: { ...state, count, designs: [...others, kept].slice(-MAX_KEPT) } };
+  if (cur.stage === 'revise') {
+    const [best] = cur.pieces;
+    const reply = await ask(job, {
+      schema: Program,
+      images: [picture(best)],
+      prompt: [
+        BRIEF,
+        MEDIUM,
+        book,
+        `This is your program for the piece ${best.word} (${best.idea}):\n\n${best.program}`,
+        'The picture is what it draws: the front, at two pixels to a dot.',
+        cannotPrint(best),
+        `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+        'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    cur.pieces = [best, { word: best.word, idea: best.idea, program: programOf(reply) }];
+    cur.stage = 'judge';
+    return;
+  }
+
+  if (cur.stage === 'judge') {
+    const [best, rival] = cur.pieces;
+    if (waiting(rival)) return;
+    cur.rounds += 1;
+    // A revision that did not draw, or that prints worse, loses unseen.
+    if (!drawn(rival) || rival.problems.length > best.problems.length || rival.program === best.program) {
+      cur.pieces = [best];
+      cur.stage = 'back';
+      return;
+    }
+    const reply = await ask(job, {
+      schema: Verdict,
+      images: [picture(best), picture(rival)],
+      prompt: [
+        DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
+        `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+        [1, 2].map(n => (cannotPrint(cur.pieces[n - 1]) ? `Picture ${n}: ${cannotPrint(cur.pieces[n - 1])}` : '')).filter(Boolean).join('\n'),
+        'Choose the one to print.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    const kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
+    cur.pieces = [kept];
+    cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'back' : 'revise';
+  }
+}
+
+// What the status line says of where Generate stands.
+function noteOf(cur) {
+  if (cur.slow) return 'Gemini was slow. Trying again with less thinking.';
+  if (cur.stage === 'pick') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Choosing one.`;
+  if (cur.stage === 'revise') return `Chose ${cur.pieces[0].word}. Revising it.`;
+  if (cur.stage === 'judge') return 'Revised. Judging the revision.';
+  if (cur.stage === 'back') return 'Finishing.';
+  const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
+  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}`;
+  return by ? `Ready. See the preview.${by}` : undefined;
+}
+
+// Generate, one stage a request. state.current is the work in hand, and
+// after the last stage the piece on show; state.count numbers the books (a
+// new piece for the same book keeps its number). The data returned is the
+// piece to show now: none while nothing is drawn yet.
+export async function prepare({ config, state, ctx, resume }) {
+  const set = settings(config);
+  if (!set.title) throw new Error('Type a title in the settings and save.');
+  const started = Date.now();
+
+  const key = [set.title, set.author, set.direction].join('|').toLowerCase();
+  const before = state.current?.key === key ? state.current : null;
+  const count = Number.isInteger(state.count) ? state.count : 0;
+  let cur;
+  if (resume && before?.stage && before.stage !== 'done') {
+    cur = structuredClone(before);
+  } else {
+    cur = {
+      key,
+      title: set.title,
+      number: before ? before.number : count + 1,
+      stage: 'write',
+      pieces: [],
+      rounds: 0,
+      ...(before?.word ? { last: { word: before.word, idea: before.idea ?? '' } } : {}),
+    };
+  }
+  delete cur.slow;
+
+  const job = { ctx, set, cur, started };
+  await drawPending(job);
+  if (cur.stage !== 'done' && Date.now() - started < CALL_BY_MS) {
+    try {
+      await think(job);
+    } catch (err) {
+      const kept = cur.pieces.find(drawn);
+      if (/timed out/.test(err.message) && cur.thinking !== 'low') {
+        cur.thinking = 'low'; // the same stage again, with less thinking
+        cur.slow = true;
+      } else if (kept && ['revise', 'judge'].includes(cur.stage)) {
+        ctx.log(`! ${cur.stage} failed: ${err.message}; keeping ${kept.word}`);
+        cur.pieces = [kept];
+        cur.stage = 'back';
+      } else throw err;
+    }
+    await drawPending(job);
+  }
+
+  const show = cur.pieces.find(drawn);
+  const data = show
+    ? bookmarkData({ title: set.title, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
+    : undefined;
+  const note = noteOf(cur);
+  if (cur.stage === 'done') {
+    const [piece] = cur.pieces;
+    ctx.log(`made ${piece.word} for "${set.title}": ${cur.verdict?.good ? 'good' : `doubts, ${cur.verdict?.weak ?? 'none given'}`}`);
+    // The work is over: keep what the next Generate and Print need.
+    cur = { key, title: set.title, number: cur.number, stage: 'done', word: piece.word, idea: piece.idea, program: piece.program, verdict: cur.verdict ?? null };
+  }
+  return {
+    state: { ...state, count: Math.max(count, cur.number), current: cur },
+    ...(data ? { data } : {}),
+    more: cur.stage !== 'done',
+    ...(note ? { note } : {}),
+  };
+}
+
+// Print: the template with its stored sample, which is the piece on show.
+export async function run({ state, ctx }) {
+  if (!state.current) throw new Error('Generate a design first.');
+  const tpl = await ctx.getTemplate(templates[0]);
+  if (!tpl) throw new Error(`template "${templates[0]}" not found`);
+  const data = typeof tpl.data === 'string' ? JSON.parse(tpl.data || '{}') : tpl.data || {};
+  const job = await ctx.createJob({ template: tpl.template, data, name: `Bookmark: ${state.current.title}` });
+  ctx.log(`>> ${templates[0]}: ${job.id}`);
+  return { state };
 }

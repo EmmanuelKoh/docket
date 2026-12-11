@@ -16,6 +16,7 @@ import {
   listPlugins,
   savePluginConfig,
   setEnabled,
+  upsertPlugin,
 } from '@/lib/plugin-registry.js';
 import { ensureRegistered } from '@/lib/plugin-setup.js';
 import {
@@ -127,6 +128,38 @@ it('espn-worldcup registers off for a new owner; an existing setting survives re
   await ensureRegistered(restored);
   expect(await enabled(restored)).toEqual({ record: true, truth: true });
   expect(await earliestDueAt(restored)).toEqual(expect.any(Number));
+});
+
+it('a record gains the config keys its module added later; stored values stay', async () => {
+  const BOOKMARK = 'bookmark';
+  const owner = `owner-${randomUUID()}`;
+  await ensureRegistered(owner);
+  const record = await getPlugin(owner, BOOKMARK);
+  const { geminiModel, ...older } = record.config;
+  expect(geminiModel).toEqual(expect.any(String));
+
+  // the record as it was before the module had the key
+  const before = { ...older, title: 'Dune' };
+  await upsertPlugin({ ...record, config: before }, { create: false });
+  await ensureRegistered(owner, { force: true });
+  const now = (await getPlugin(owner, BOOKMARK))?.config;
+  expect(now).toEqual({ ...before, geminiModel });
+  expect((await getPluginConfig(owner, BOOKMARK))?.config).toEqual(now);
+
+  // and a record restored from its Postgres truth gets the key too
+  const restored = `owner-${randomUUID()}`;
+  await savePluginConfig({
+    id: BOOKMARK,
+    ownerId: restored,
+    enabled: true,
+    schedule: null,
+    config: before,
+  });
+  await ensureRegistered(restored);
+  expect((await getPlugin(restored, BOOKMARK))?.config).toEqual({
+    ...before,
+    geminiModel,
+  });
 });
 
 it('lib/ and app/ neither read a passive flag nor branch on a module id', () => {

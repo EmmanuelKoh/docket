@@ -4,6 +4,9 @@
 // templates, configLabels, and a trigger: run({ config, state, ctx }) ->
 // { state } on a schedule ({ every: seconds } or { at: "HH:MM", timezone },
 // lib/schedule.js) or, with no default schedule, on request (slips.run),
+// where an optional prepare({ config, state, ctx }) -> { state, data } gets
+// ready what the next run prints (slips.prepare stores data as the primary
+// template's sample, so the slip's preview shows it),
 // and/or onMessage(envelope, { config, state, ctx }) ->
 // { state, reply } for pushed messages (lib/ops/messages.js). Optional
 // hooks.credentials lists config keys the runner mints (lib/plugin-setup.js).

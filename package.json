@@ -21,6 +21,7 @@
     "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@neondatabase/serverless": "^1.1.0",
     "@resvg/resvg-js": "^2.6.2",
     "@spotify/basic-pitch": "^1.0.1",
@@ -35,6 +36,7 @@
     "next": "^16.2.10",
     "node-ical": "^0.26.1",
     "pngjs": "^7.0.0",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "satori": "^0.12.1",

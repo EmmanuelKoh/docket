@@ -24,7 +24,9 @@ import { Lamp } from '@/components/hardware/kit/led';
 import { Platen } from '@/components/hardware/kit/screen';
 import { Row, Rows, RowText } from '@/components/hardware/kit/sheet';
 import { Slip } from '@/components/hardware/kit/slip';
+import { PrepareSlipButton } from '@/components/prepare-slip-button';
 import { PrintTestButton } from '@/components/print-test-button';
+import { SlipDraftProvider } from '@/components/slip-draft';
 import { SlipSystemPanel } from '@/components/slip-system-panel';
 import { slipsRegister } from '@/lib/ops/slips.js';
 
@@ -75,69 +77,73 @@ export default async function SlipPage({
         )}
       </div>
 
-      <Body as="article" aria-labelledby="slip-name" className="sl-body">
-        <Plate head className="sl-head">
-          <PageName id="slip-name" className="sl-name">
-            {slip.title}
-          </PageName>
-          <Platen />
-          <div className="sl-head-side">
-            <BackLink fallback="/slips" />
-            {printer?.name ? (
-              <Lamp state={printer.state}>
-                {printerStateText(printer.state)}
-              </Lamp>
-            ) : null}
-          </div>
-        </Plate>
+      <SlipDraftProvider>
+        <Body as="article" aria-labelledby="slip-name" className="sl-body">
+          <Plate head className="sl-head">
+            <PageName id="slip-name" className="sl-name">
+              {slip.title}
+            </PageName>
+            <Platen />
+            <div className="sl-head-side">
+              <BackLink fallback="/slips" />
+              {printer?.name ? (
+                <Lamp state={printer.state}>
+                  {printerStateText(printer.state)}
+                </Lamp>
+              ) : null}
+            </div>
+          </Plate>
 
-        <Plate seam className="sl-front">
-          {about ? <Note>{about}</Note> : null}
+          <Plate seam className="sl-front">
+            {about ? <Note>{about}</Note> : null}
+            {system ? (
+              <PrintTestButton slug={slip.slug} run={slip.onRequest}>
+                {slip.prepares ? <PrepareSlipButton id={slip.slug} /> : null}
+              </PrintTestButton>
+            ) : (
+              <PrintTestButton slug={slip.slug}>
+                <DeleteTemplateButton name={slip.slug}>
+                  <Key
+                    legend="Edit"
+                    href={`/studio?template=${encodeURIComponent(slip.slug)}`}
+                  />
+                </DeleteTemplateButton>
+              </PrintTestButton>
+            )}
+          </Plate>
+
           {system ? (
-            <PrintTestButton slug={slip.slug} run={slip.onRequest} />
-          ) : (
-            <PrintTestButton slug={slip.slug}>
-              <DeleteTemplateButton name={slip.slug}>
-                <Key
-                  legend="Edit"
-                  href={`/studio?template=${encodeURIComponent(slip.slug)}`}
-                />
-              </DeleteTemplateButton>
-            </PrintTestButton>
-          )}
-        </Plate>
-
-        {system ? (
-          <>
-            <SlipSystemPanel slip={slip} />
-            <Plate seam as="section" aria-labelledby="slip-templates">
-              <h2 id="slip-templates" className="sl-plate-name">
-                <PlateTitle number={templatesNumber}>
-                  <span className="pk-engr">Templates</span>
-                </PlateTitle>
-              </h2>
-              {slip.templates.length ? (
-                <Rows ruled>
-                  {slip.templates.map((name) => (
-                    <Row key={name}>
-                      <RowText title={name} />
-                      <KeyWell compact label={name}>
-                        <Key
-                          legend="Open in Studio"
-                          width={176}
-                          href={`/studio?template=${encodeURIComponent(name)}`}
-                        />
-                      </KeyWell>
-                    </Row>
-                  ))}
-                </Rows>
-              ) : (
-                <Note>This slip prints without a template.</Note>
-              )}
-            </Plate>
-          </>
-        ) : null}
-      </Body>
+            <>
+              <SlipSystemPanel slip={slip} />
+              <Plate seam as="section" aria-labelledby="slip-templates">
+                <h2 id="slip-templates" className="sl-plate-name">
+                  <PlateTitle number={templatesNumber}>
+                    <span className="pk-engr">Templates</span>
+                  </PlateTitle>
+                </h2>
+                {slip.templates.length ? (
+                  <Rows ruled>
+                    {slip.templates.map((name) => (
+                      <Row key={name}>
+                        <RowText title={name} />
+                        <KeyWell compact label={name}>
+                          <Key
+                            legend="Open in Studio"
+                            width={176}
+                            href={`/studio?template=${encodeURIComponent(name)}`}
+                          />
+                        </KeyWell>
+                      </Row>
+                    ))}
+                  </Rows>
+                ) : (
+                  <Note>This slip prints without a template.</Note>
+                )}
+              </Plate>
+            </>
+          ) : null}
+        </Body>
+      </SlipDraftProvider>
     </>
   );
 }
