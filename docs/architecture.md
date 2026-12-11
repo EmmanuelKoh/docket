@@ -179,7 +179,7 @@ and write is scoped to the signed-in owner.
 | Page | What it does |
 |------|--------------|
 | Home | Today's receipts at full size, newest first, under the printer's front edge. The printer's state and the jobs waiting. Each slip with its next run and its on/off switch |
-| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings. A plugin that prints on request has Print in place of Print test |
+| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings. A plugin that prints on request has Print in place of Print test, and Generate before it when the plugin shows its print first |
 | Studio (`/studio`) | Template editor with a live preview from the real renderer, Save, Delete and Print. Reached from a slip or "New template" |
 | Photo | Upload or shoot a picture, adjust it against a live dithered preview, print it with an optional caption |
 | Tape | Duduk transcription to printed tape. While you record, only the pitch trace draws; the take transcribes after Stop. Saved takes, editing, phrases and per-phrase printing |
@@ -445,6 +445,9 @@ exports:
     default schedule prints on request (`runsOnRequest`): `slips.run`
     calls it when its owner presses Print on its Slips page, and the tick
     never does.
+  - Optionally, with a `run` on request, `prepare({ config, state, ctx })`
+    returns `{ state, data }`: what the next run prints, got ready without
+    printing. `slips.prepare` calls it (the Generate key).
   - `onMessage(envelope, { config, state, ctx })` returns
     `{ state, reply }`. `messages.deliver` calls it (`takesMessages`).
 - Optionally `hooks.credentials`: `[{ key, kind: 'token' }]`, config keys
@@ -492,6 +495,11 @@ once with the owner's saved config and state, for any module that has
 one. The slip must be on. The run sets `lastRunAt`, and a failure sets
 `lastError` and answers `unavailable` (502) with the failure's message. A
 scheduled slip's next run does not move.
+
+`slips.prepare` takes `{ id }` and calls the module's `prepare` the same
+way. It stores the returned `data` as the default data of the module's
+first template, so the slip's preview shows it, and prints nothing. A
+`run` that prints the stored data then prints what the preview showed.
 
 **Ticks.** `runDue` claims the due plugins in one atomic step with a
 90-second lease, so two ticks never run the same plugin. A run that

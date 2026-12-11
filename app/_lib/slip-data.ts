@@ -53,6 +53,8 @@ export type Slip = {
   passive?: boolean;
   /** Prints when its owner asks: its page has a Print key (slips.run) */
   onRequest?: boolean;
+  /** Gets its next print ready first: its page has a Generate key (slips.prepare) */
+  prepares?: boolean;
   scheduleType?: 'every' | 'at' | null;
   scheduleEvery?: string;
   scheduleAt?: string;
@@ -82,6 +84,7 @@ type SlipModule = {
   configLabels: Record<string, string>;
   scheduled: boolean;
   onRequest?: boolean;
+  prepares?: boolean;
 };
 
 type PluginRecord = {
@@ -257,6 +260,7 @@ export function systemSlip(
     enabled: !!record.enabled,
     passive,
     onRequest,
+    prepares: !!module.prepares,
     scheduleType: passive ? null : schedule.at ? 'at' : 'every',
     scheduleEvery: schedule.every != null ? String(schedule.every) : '',
     scheduleAt: schedule.at ?? '',

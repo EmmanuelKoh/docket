@@ -1,9 +1,10 @@
 // tests/bookmark-slip.test.ts — the Bookmark slip (plugins/bookmark.js)
-// and the operation that runs it (slips.run). The module asks the LLM for
-// a design once per book and keeps it; whatever the model sends is made
-// safe to draw; each drawing family rasterises to strict black and white
-// that the renderer prints dot for dot, inside the height limit. slips.run
-// runs any module's run() on request and records the run on its record.
+// and the operations that work it (slips.prepare, slips.run). Generate
+// asks the LLM for a design and returns the drawn strip; whatever the
+// model sends is made safe to draw; each drawing family rasterises to
+// strict black and white that the renderer prints dot for dot, inside the
+// height limit. slips.prepare stores what a module prepared as its
+// template's sample, and slips.run prints it.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -22,13 +23,21 @@ import { userCaller } from '@/lib/ops/caller.js';
 import { jobsList } from '@/lib/ops/jobs.js';
 import {
   slipsGet,
+  slipsPrepare,
   slipsRegister,
   slipsRun,
   slipsSaveConfig,
   slipsSetEnabled,
 } from '@/lib/ops/slips.js';
+import { templatesList } from '@/lib/ops/templates.js';
 import { getPlugin } from '@/lib/plugin-registry.js';
-import { bookmarkData, FAMILIES, run, sample } from '@/plugins/bookmark.js';
+import {
+  bookmarkData,
+  FAMILIES,
+  prepare,
+  run,
+  sample,
+} from '@/plugins/bookmark.js';
 import { runsOnRequest } from '@/plugins/index.js';
 import { renderToEscpos } from '@/render/render-core.js';
 
@@ -94,67 +103,104 @@ function inkOf(dataUrl: string) {
 }
 
 describe('the bookmark module', () => {
-  function fakeCtx() {
-    const jobs: {
-      template: string;
-      data: Record<string, unknown>;
-      name: string;
-    }[] = [];
+  type Job = { template: string; data: Record<string, unknown>; name: string };
+  function fakeCtx(stored: Ref | null = reference) {
+    const jobs: Job[] = [];
     const ctx = {
-      createJob: vi.fn(async (job) => {
+      createJob: vi.fn(async (job: Job) => {
         jobs.push(job);
         return { id: `job-${jobs.length}` };
       }),
-      getTemplate: vi.fn(async () => reference),
+      getTemplate: vi.fn(async () => stored),
       llm: { generateObject },
       log: () => {},
     };
     return { ctx, jobs };
   }
+  const config = {
+    title: 'Norwegian Wood',
+    author: 'Haruki Murakami',
+    direction: '',
+  };
 
-  it('prints on request: run with no schedule', async () => {
+  it('works on request, in two steps: prepare, then run with no schedule', async () => {
     const module = await import('@/plugins/bookmark.js');
     expect(runsOnRequest(module)).toBe(true);
+    expect(typeof module.prepare).toBe('function');
     expect(module.templates).toEqual([reference.name]);
   });
 
-  it('asks for a design once per book, keeps it, and prints one strip each run', async () => {
+  it('prepare asks for a design each time and prints nothing', async () => {
     generateObject.mockResolvedValue(design('rings'));
     const { ctx, jobs } = fakeCtx();
-    const config = {
-      title: 'Norwegian Wood',
-      author: 'Haruki Murakami',
-      direction: '',
-    };
 
-    const first = await run({ config, state: {}, ctx });
+    const first = await prepare({ config, state: {}, ctx });
     expect(generateObject).toHaveBeenCalledTimes(1);
     expect(generateObject.mock.calls[0][0].prompt).toContain(
       '"Norwegian Wood" by Haruki Murakami',
     );
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].name).toBe('Bookmark: Norwegian Wood');
-    expect(jobs[0].data).toMatchObject({
+    expect(first.data).toMatchObject({
       n: '01',
       short: 'WOOD',
       concept: 'MEMORY',
     });
+    expect(first.state.current).toMatchObject({
+      title: 'Norwegian Wood',
+      number: 1,
+    });
+    expect(jobs).toHaveLength(0);
 
-    // the same book again: no LLM call, the same drawing
-    const second = await run({ config, state: first.state, ctx });
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(jobs[1].data).toEqual(jobs[0].data);
-    expect(second.state).toEqual(first.state);
+    // again for the same book: a new call that asks for a different
+    // design, under the same number
+    generateObject.mockResolvedValue({
+      ...design('horizons'),
+      concept: 'LOSS',
+    });
+    const second = await prepare({ config, state: first.state, ctx });
+    expect(generateObject).toHaveBeenCalledTimes(2);
+    expect(generateObject.mock.calls[1][0].prompt).toContain(
+      'Your last design for this book was MEMORY with the rings drawing',
+    );
+    expect(second.data).toMatchObject({ n: '01', concept: 'LOSS' });
+    expect(second.data.front_art).not.toBe(first.data.front_art);
 
-    // another book: a new design with the next number
-    generateObject.mockResolvedValue(design('strands'));
-    await run({
+    // another book: the next number, and no mention of the last design
+    const third = await prepare({
       config: { ...config, title: 'Dune' },
       state: second.state,
       ctx,
     });
-    expect(generateObject).toHaveBeenCalledTimes(2);
-    expect(jobs[2].data).toMatchObject({ n: '02' });
+    expect(third.data).toMatchObject({ n: '02' });
+    expect(generateObject.mock.calls[2][0].prompt).not.toContain(
+      'Your last design',
+    );
+  });
+
+  it('run prints the stored sample, with no LLM call', async () => {
+    generateObject.mockResolvedValue(design('rings'));
+    const prepared = await prepare({ config, state: {}, ctx: fakeCtx().ctx });
+    generateObject.mockClear();
+
+    // slips.prepare stored the data as the template's sample
+    const { ctx, jobs } = fakeCtx({ ...reference, data: prepared.data });
+    const { state } = await run({ config, state: prepared.state, ctx });
+    expect(generateObject).not.toHaveBeenCalled();
+    expect(jobs).toEqual([
+      {
+        template: reference.template,
+        data: prepared.data,
+        name: 'Bookmark: Norwegian Wood',
+      },
+    ]);
+    expect(state).toEqual(prepared.state);
+  });
+
+  it('run refuses before anything was generated', async () => {
+    const { ctx, jobs } = fakeCtx();
+    await expect(run({ config, state: {}, ctx })).rejects.toThrow(
+      'Generate a design first.',
+    );
+    expect(jobs).toHaveLength(0);
   });
 
   it('makes whatever the model sends safe to draw and to print', async () => {
@@ -168,13 +214,13 @@ describe('the bookmark module', () => {
       taper: 0.25,
       mark: 'star',
     });
-    const { ctx, jobs } = fakeCtx();
-    const { state } = await run({
+    const { ctx } = fakeCtx();
+    const { state, data } = await prepare({
       config: { title: 'A <i>title</i> & more', author: '', direction: '' },
       state: {},
       ctx,
     });
-    expect((state.designs as { design: unknown }[])[0].design).toEqual({
+    expect(state.current.design).toEqual({
       concept: 'INTERBDEPENDENCEB',
       short: 'DDIAE',
       family: 'strands',
@@ -185,20 +231,19 @@ describe('the bookmark module', () => {
       mark: 'none',
     });
     // the title reaches the template escaped, so it prints as text
-    expect(jobs[0].data.title).toBe('A &lt;i&gt;title&lt;/i&gt; &amp; more');
+    expect(data.title).toBe('A &lt;i&gt;title&lt;/i&gt; &amp; more');
   });
 
-  it('fails without a title, before any LLM call', async () => {
-    const { ctx, jobs } = fakeCtx();
+  it('prepare fails without a title, before any LLM call', async () => {
+    const { ctx } = fakeCtx();
     await expect(
-      run({
+      prepare({
         config: { title: '  ', author: '', direction: '' },
         state: {},
         ctx,
       }),
     ).rejects.toThrow('Type a title');
     expect(generateObject).not.toHaveBeenCalled();
-    expect(jobs).toHaveLength(0);
   });
 });
 
@@ -249,18 +294,23 @@ describe('the Bookmark template', () => {
   });
 });
 
-describe('slips.run', () => {
+describe('slips.prepare and slips.run', () => {
   async function registered() {
     const id = `owner-${randomUUID()}`;
     const caller = userCaller({ userId: id, role: 'user' });
     await slipsRegister(caller);
     return { id, caller };
   }
+  type Stored = { name: string; data: Record<string, unknown> };
+  const stored = async (caller: ReturnType<typeof userCaller>) =>
+    ((await templatesList(caller)) as Stored[]).find(
+      (t) => t.name === reference.name,
+    );
 
-  it('runs a slip that prints on request with its saved settings, and records the run', async () => {
+  it("prepare stores the design as the template's sample; run prints that sample", async () => {
     const a = await registered();
     const { module } = await slipsGet(a.caller, { id: 'bookmark' });
-    expect(module.onRequest).toBe(true);
+    expect(module).toMatchObject({ onRequest: true, prepares: true });
 
     await slipsSaveConfig(a.caller, {
       id: 'bookmark',
@@ -268,9 +318,23 @@ describe('slips.run', () => {
     });
     generateObject.mockResolvedValue(design('converge'));
 
+    expect(await slipsPrepare(a.caller, { id: 'bookmark' })).toEqual({
+      prepared: 'bookmark',
+    });
+    // nothing printed; the slip's preview now shows the design
+    expect(await jobsList(a.caller)).toHaveLength(0);
+    const sampleNow = (await stored(a.caller))?.data;
+    expect(sampleNow).toMatchObject({
+      concept: 'MEMORY',
+      short: 'WOOD',
+      n: '01',
+    });
+    expect(sampleNow).not.toEqual(reference.data);
+
     expect(await slipsRun(a.caller, { id: 'bookmark' })).toEqual({
       ran: 'bookmark',
     });
+    expect(generateObject).toHaveBeenCalledTimes(1);
     expect(await jobsList(a.caller)).toMatchObject([
       {
         name: 'Bookmark: Mere Christianity',
@@ -281,37 +345,47 @@ describe('slips.run', () => {
     const record = await getPlugin(a.id, 'bookmark');
     expect(record.lastRunAt).toEqual(expect.any(String));
     expect(record.lastError).toBeNull();
-    expect(record.state.designs).toHaveLength(1);
-
-    // a reprint: the kept design, no second LLM call
-    await slipsRun(a.caller, { id: 'bookmark' });
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(await jobsList(a.caller)).toHaveLength(2);
   });
 
   it("answers with the slip's own failure and keeps it on the record", async () => {
     const a = await registered();
     await expect(slipsRun(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
       code: 'unavailable',
+      message: 'Generate a design first.',
+    });
+    await expect(
+      slipsPrepare(a.caller, { id: 'bookmark' }),
+    ).rejects.toMatchObject({
+      code: 'unavailable',
       message: expect.stringContaining('Type a title'),
     });
     const record = await getPlugin(a.id, 'bookmark');
     expect(record.lastError).toContain('Type a title');
     expect(await jobsList(a.caller)).toHaveLength(0);
+    // a failed prepare leaves the stored sample alone
+    expect((await stored(a.caller))?.data).toEqual(reference.data);
   });
 
-  it('refuses a slip that is off, a module with no run, and an unknown id', async () => {
+  it('refuses a slip that is off, a module without the step, and an unknown id', async () => {
     const a = await registered();
     await slipsSetEnabled(a.caller, { id: 'bookmark', enabled: false });
-    await expect(slipsRun(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
-      code: 'invalid',
-    });
+    for (const op of [slipsPrepare, slipsRun]) {
+      await expect(op(a.caller, { id: 'bookmark' })).rejects.toMatchObject({
+        code: 'invalid',
+      });
+      await expect(
+        op(a.caller, { id: 'message-ingest' }),
+      ).rejects.toMatchObject({
+        code: 'not_found',
+      });
+      await expect(op(a.caller, { id: 'nope' })).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    }
+    // a module with run but no prepare
     await expect(
-      slipsRun(a.caller, { id: 'message-ingest' }),
+      slipsPrepare(a.caller, { id: 'morning-brief' }),
     ).rejects.toMatchObject({ code: 'not_found' });
-    await expect(slipsRun(a.caller, { id: 'nope' })).rejects.toMatchObject({
-      code: 'not_found',
-    });
     expect(generateObject).not.toHaveBeenCalled();
   });
 });

@@ -54,6 +54,6 @@ const template = `<div style="display:flex;position:relative;width:576px;height:
 
 const data = bookmarkData(sample);
 
-const out = [{ name: 'Bookmark', template, data }];
+const out = [{ name: 'Folded Bookmark', template, data }];
 fs.writeFileSync(new URL('../reference/bookmark-templates.json', import.meta.url), `${JSON.stringify(out, null, 2)}\n`);
 console.log(`wrote reference/bookmark-templates.json (template ${template.length} chars)`);

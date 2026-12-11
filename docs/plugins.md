@@ -20,6 +20,9 @@ the plugins that are due.
 - A plugin with a `run`, no schedule and no messages prints on request.
   Its slip page has a Print key in place of Print test. Print runs the
   plugin once with the saved settings.
+- A plugin that prints on request can also have a `prepare`. Its slip
+  page then has a Generate key before Print. Generate makes what the
+  plugin prints next, and the preview on the slip page shows it.
 
 ## Morning brief (`morning-brief`)
 
@@ -143,26 +146,34 @@ again. See [android-forwarder/README.md](../android-forwarder/README.md).
 Prints a bookmark for a book that you name. Gemini chooses one word for
 the book and a line drawing that fits the word.
 
-- The plugin has no schedule. It prints when you select Print on its slip
-  page.
+- The plugin has no schedule. You work it from its slip page, with the
+  Generate and Print keys.
+- Generate asks Gemini for a design and shows it in the preview. It
+  prints nothing.
+- Each Generate makes a new design. For the same book, it asks Gemini
+  for a different design.
+- Print prints what the preview shows. It does not call Gemini.
 - Gemini chooses one of four drawings and four numbers that shape it. The
   plugin makes the drawing. Gemini writes no drawing code.
-- The plugin keeps each design. The same title, author and direction
-  print the same drawing, and a second print does not call Gemini.
-- It needs `GEMINI_API_KEY` for the first print of each book.
+- Generate needs `GEMINI_API_KEY`.
 
 To print a bookmark:
 
 1. Open the Bookmark slip page.
 2. Type the title of the book. The author and the direction are optional.
-3. Select Save.
-4. Select Print.
+3. Select Generate. Generate also saves the settings.
+4. Look at the preview at the top of the page.
+5. Select Generate again for a different design.
+6. Select Print.
 
 | Setting | Key | What it does |
 |---|---|---|
-| title | `title` | The title of the book. Print fails without it |
+| title | `title` | The title of the book. Generate fails without it |
 | author | `author` | The author of the book |
 | direction | `direction` | What the drawing must show, in your words |
+
+The plugin prints with the Folded Bookmark template. Generate stores the
+design as the sample data of that template.
 
 The strip is 300 mm long. Only its left half is printed. To make the
 bookmark:
@@ -192,6 +203,8 @@ export const templates = ['My Template'];      // seeded from reference/*-templa
 export const configLabels = { someKey: 'label' };
 
 // Scheduled: one unit of work per due tick. With no schedule: one print on request.
+// Optional with a run on request: export async function prepare({ config, state, ctx })
+// returns { state, data }, what the next run prints, shown in the slip's preview.
 export async function run({ config, state, ctx }) {
   return { state };
 }

@@ -1,16 +1,19 @@
 // plugins/bookmark.js — a bookmark for the book you name, as a plugin.
 //
-// It runs on request (the Print key on its Slips page, slips.run): no
-// schedule, no messages. One run reads the title, author and direction from
-// config, asks the LLM (through ctx.llm) for a design, draws it and prints
-// one strip with the Bookmark template.
+// It works on request, in two steps, from its Slips page: no schedule, no
+// messages.
+// - Generate (slips.prepare -> prepare): reads the title, author and
+//   direction from config, asks the LLM (through ctx.llm) for a design and
+//   draws it. The drawn strip becomes the stored sample of the slip's
+//   template, so the slip's preview shows it. Each press asks for a new
+//   design; pressing again for the same book asks for a different one.
+// - Print (slips.run -> run): prints the template with that stored sample.
+//   What the preview shows is what prints. No LLM call.
 //
 // The design is a concept word, a short code, one of four drawing families
 // and four numbers between 0 and 1 that shape the drawing. The LLM chooses
 // among drawings this file knows how to make; it writes no drawing code, so
-// every reply prints. A design is kept in state under its title, author and
-// direction: the same book prints the same drawing, and a reprint makes no
-// LLM call.
+// every reply prints.
 //
 // The drawings are line art for a 203 dpi thermal head: every line is at
 // least 2 dots wide and stops before it would touch its neighbour. Each is
@@ -46,7 +49,9 @@ export const defaults = {
   config: { title: '', author: '', direction: '' },
 };
 
-export const templates = ['Bookmark'];
+// Not plain "Bookmark": an owner may already have a template of that name,
+// and a slip prints with whatever stored template carries its name.
+export const templates = ['Folded Bookmark'];
 
 // ---- the design the LLM returns ----
 
@@ -344,36 +349,52 @@ export const sample = {
   design: { concept: 'PURSUIT', short: 'MOBY', family: 'horizons', count: 0.55, turn: 0.5, sway: 0.7, taper: 0.5, mark: 'none' },
 };
 
-// ---- one run ----
+// ---- generate, then print ----
 
-const MAX_KEPT = 40; // designs kept in state, newest last
+const settings = config => ({
+  title: String(config.title ?? '').trim().slice(0, 120),
+  author: String(config.author ?? '').trim().slice(0, 80),
+  direction: String(config.direction ?? '').trim().slice(0, 300),
+});
 
-export async function run({ config, state, ctx }) {
-  const title = String(config.title ?? '').trim().slice(0, 120);
-  const author = String(config.author ?? '').trim().slice(0, 80);
-  const direction = String(config.direction ?? '').trim().slice(0, 300);
-  if (!title) throw new Error('Type a title in the settings, save, then print.');
-
-  const tpl = await ctx.getTemplate(templates[0]);
-  if (!tpl) throw new Error(`template "${templates[0]}" not found`);
+// Generate: one LLM call for a design, drawn into the data the template's
+// stored sample becomes (slips.prepare saves it). state.current is the
+// design on show; state.count numbers the books (a new design for the same
+// book keeps its number).
+export async function prepare({ config, state, ctx }) {
+  const { title, author, direction } = settings(config);
+  if (!title) throw new Error('Type a title in the settings and save.');
 
   const key = [title, author, direction].join('|').toLowerCase();
-  const designs = Array.isArray(state.designs) ? state.designs : [];
-  let kept = designs.find(d => d.key === key);
-  let count = Number.isInteger(state.count) ? state.count : 0;
-  if (!kept) {
-    const book = `"${title}"${author ? ` by ${author}` : ''}`;
-    const asked = `${PROMPT}\n\nThe book: ${book}.${direction ? `\nThe reader asks: ${direction}` : ''}`;
-    const raw = await ctx.llm.generateObject({ schema: Design, prompt: asked, temperature: 0.4 });
-    count += 1;
-    kept = { key, number: count, design: normalize(raw) };
-    ctx.log(`designed ${book}: ${kept.design.concept}, ${kept.design.family}`);
-  }
+  const before = state.current?.key === key ? state.current : null;
+  const book = `"${title}"${author ? ` by ${author}` : ''}`;
+  const asked = [
+    PROMPT,
+    `\nThe book: ${book}.`,
+    direction ? `The reader asks: ${direction}` : '',
+    before
+      ? `Your last design for this book was ${before.design.concept} with the ${before.design.family} drawing. Make a different one: another word, another drawing or clearly different numbers.`
+      : '',
+  ].filter(Boolean).join('\n');
+  const raw = await ctx.llm.generateObject({ schema: Design, prompt: asked, temperature: 0.7 });
+  const design = normalize(raw);
 
-  const data = bookmarkData({ title, design: kept.design, number: kept.number });
-  const job = await ctx.createJob({ template: tpl.template, data, name: `Bookmark: ${title}` });
+  const count = Number.isInteger(state.count) ? state.count : 0;
+  const number = before ? before.number : count + 1;
+  ctx.log(`designed ${book}: ${design.concept}, ${design.family}`);
+  return {
+    state: { ...state, count: Math.max(count, number), current: { key, title, number, design } },
+    data: bookmarkData({ title, design, number }),
+  };
+}
+
+// Print: the template with its stored sample, which is the design on show.
+export async function run({ state, ctx }) {
+  if (!state.current) throw new Error('Generate a design first.');
+  const tpl = await ctx.getTemplate(templates[0]);
+  if (!tpl) throw new Error(`template "${templates[0]}" not found`);
+  const data = typeof tpl.data === 'string' ? JSON.parse(tpl.data || '{}') : tpl.data || {};
+  const job = await ctx.createJob({ template: tpl.template, data, name: `Bookmark: ${state.current.title}` });
   ctx.log(`>> ${templates[0]}: ${job.id}`);
-
-  const others = designs.filter(d => d.key !== key);
-  return { state: { ...state, count, designs: [...others, kept].slice(-MAX_KEPT) } };
+  return { state };
 }
