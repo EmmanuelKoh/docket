@@ -1,0 +1,81 @@
+// MERE CHRISTIANITY, C: a level up.
+// Lewis's figure for a higher kind of being that keeps the lower kinds in it:
+// on one level a straight line; on two, lines make a square; on three,
+// squares make a cube, "combined in new ways ... you could not imagine if you
+// knew only the simpler levels". At the foot, loose strokes; above them the
+// strokes close into squares, the squares fold into cubes, and under the title
+// the cubes lock into a solid. The head is the next level: one cube too large
+// for the strip, seen at its corner.
+
+const s = 19, c30 = 0.866;
+const y0 = plate.bottom + 6;
+const colW = 2*c30*s;
+
+function cube(vx, vy, e, sp, lw) {
+  ink(false);
+  fill([[vx, vy - e - 2], [vx + c30*e + 2, vy - e/2 - 1], [vx + c30*e + 2, vy + e/2 + 1],
+        [vx, vy + e + 2], [vx - c30*e - 2, vy + e/2 + 1], [vx - c30*e - 2, vy - e/2 - 1]]);
+  ink(true);
+  fill([[vx, vy], [vx + c30*e, vy - e/2], [vx + c30*e, vy + e/2], [vx, vy + e]]);
+  for (let x = vx - sp*0.6; x > vx - c30*e + 1; x -= sp) {
+    const yt = vy + (x - vx)*(0.5/c30);
+    line(x, yt + 1, x, yt + e - 1, lw);
+  }
+  path([[vx, vy], [vx + c30*e, vy - e/2], [vx, vy - e], [vx - c30*e, vy - e/2]], lw, true);
+  path([[vx - c30*e, vy - e/2], [vx - c30*e, vy + e/2], [vx, vy + e], [vx, vy]], lw, false);
+}
+function corners(cx, cy, e, a) {
+  const p = [];
+  for (let k = 0; k < 4; k++) {
+    const t = a + Math.PI/4 + k*Math.PI/2;
+    p.push([cx + Math.cos(t)*e*0.7071, cy + Math.sin(t)*e*0.7071]);
+  }
+  return p;
+}
+function square(cx, cy, e, a, filled) {
+  const p = corners(cx, cy, e, a);
+  if (filled) {
+    for (let t = 0.18; t < 0.9; t += 5/e) {
+      line(p[0][0] + t*(p[1][0] - p[0][0]), p[0][1] + t*(p[1][1] - p[0][1]),
+           p[3][0] + t*(p[2][0] - p[3][0]), p[3][1] + t*(p[2][1] - p[3][1]), 2);
+    }
+  }
+  path(p, 3, true);
+}
+function stick(cx, cy, e, a) {
+  line(cx - Math.cos(a)*e/2, cy - Math.sin(a)*e/2, cx + Math.cos(a)*e/2, cy + Math.sin(a)*e/2, 3);
+}
+
+for (let r = 0; ; r++) {
+  const vy = y0 + s + r*1.5*s;
+  if (vy > H + s) break;
+  for (let c = -1; c < 9; c++) {
+    const vx = c*colW + (r % 2 ? colW/2 : 0);
+    const L = 3*(1 - (vy - y0)/(H - y0)) + 0.7*noise(vx*0.025, vy*0.02, 1);
+    const jx = (rand() - 0.5), jy = (rand() - 0.5), ja = (rand() - 0.5);
+    if (L >= 2.15) {
+      cube(vx, vy, s, 5, 2);
+    } else if (L >= 1.45) {
+      const loose = 2.15 - L;
+      square(vx + jx*loose*16, vy + jy*loose*16, s, ja*loose*1.6, rand() < 0.5);
+    } else if (L >= 0.75) {
+      const loose = 1.45 - L + 0.5;
+      square(vx + jx*loose*20, vy + jy*loose*20, s, ja*2.4, false);
+    } else if (L >= 0.1) {
+      const p = corners(vx, vy, s, ja*3);
+      const n = 2 + Math.floor(rand()*2);
+      for (let k = 0; k < n; k++) {
+        const a0 = p[k], a1 = p[(k + 1) % 4];
+        const ox = (rand() - 0.5)*14, oy = (rand() - 0.5)*14;
+        line(a0[0] + ox, a0[1] + oy, a1[0] + ox + (rand() - 0.5)*6, a1[1] + oy + (rand() - 0.5)*6, 3);
+      }
+    } else if (rand() < 0.8) {
+      stick(vx + jx*20, vy + jy*20, s, rand()*Math.PI);
+    }
+  }
+}
+
+// the head: the next level, one cube too large for the strip, at its corner
+mask((x, y) => y < head);
+cube(150, 34, 260, 12, 5);
+mask();
