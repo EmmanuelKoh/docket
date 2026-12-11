@@ -136,8 +136,13 @@ describe('the bookmark module', () => {
 
     const first = await prepare({ config, state: {}, ctx });
     expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(generateObject.mock.calls[0][0].prompt).toContain(
-      '"Norwegian Wood" by Haruki Murakami',
+    const prompt: string = generateObject.mock.calls[0][0].prompt;
+    expect(prompt).toContain('"Norwegian Wood" by Haruki Murakami');
+    // the prompt holds no worked example for any book, so no book can get
+    // a ready-made answer back: the only title in it is the one asked for
+    expect(prompt.split('Norwegian Wood')).toHaveLength(2);
+    expect(prompt).not.toMatch(
+      /Mere Christianity|Data-Intensive|Into the Quiet/,
     );
     expect(first.data).toMatchObject({
       n: '01',

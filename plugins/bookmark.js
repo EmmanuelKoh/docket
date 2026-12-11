@@ -99,19 +99,18 @@ horizons: level lines that grow shorter and calmer down the page until
   count: how many lines. turn: how many swells cross each line.
   sway: how high the swells are. taper: how fast the lines shorten.
 
-Examples:
-"Designing Data-Intensive Applications" by Martin Kleppmann:
-  INTERDEPENDENCE, DDIA, strands, count 0.67, turn 0.5, sway 0.6, taper 0.5, mark none
-"Mere Christianity" by C. S. Lewis:
-  CONVERGENCE, MERE, converge, count 0.67, turn 0.5, sway 0.4, taper 0.5, mark cross
-"Norwegian Wood" by Haruki Murakami:
-  RECOLLECTION, WOOD, rings, count 0.8, turn 0.1, sway 0.5, taper 0.5, mark none
-"Into the Quiet":
-  STILLNESS, QUIET, horizons, count 0.55, turn 0.5, sway 0.55, taper 0.5, mark none
+Choose the numbers from the book's own temper, and use the whole range:
+- count: a crowded, technical or many-voiced book is dense (0.7 to 1). A
+  spare, short or quiet one is sparse (0 to 0.3).
+- the other three: a restless, divided or stormy book pushes them high. A
+  calm, settled or orderly one keeps them low. Let them differ from each
+  other.
+Do not answer 0.5 for everything. Two different books must not get the
+same numbers.
 
-Do not reuse an example's numbers unless the book is that example. Let the
-numbers follow the book: a restless book sways more, a spare book has fewer
-lines.`;
+Make the design for this book alone. Do not fall back on a stock answer
+for its genre: think about what happens in this book, what it argues or
+how it feels to read, and let the word and the drawing come from that.`;
 
 // What the model sent, made safe to draw and to print: the numbers clamped
 // to 0..1, the words reduced to capitals.
