@@ -42,6 +42,7 @@ import {
   bookmarkData,
   choices,
   choose,
+  HEAD_BRIEF,
   prepare,
   run,
   sampleData,
@@ -51,14 +52,16 @@ import {
   ART_H,
   ART_W,
   draw,
+  HEAD_H,
   MAX_PROGRAM,
   measure,
+  mirrored,
   pack,
   toPng,
   turned,
   unpack,
 } from '@/plugins/bookmark-draw.js';
-import { GUIDE, KIT_NAMES } from '@/plugins/bookmark-kit.js';
+import { GUIDE, guide, KIT_NAMES } from '@/plugins/bookmark-kit.js';
 import { runsOnRequest } from '@/plugins/index.js';
 import { renderToEscpos } from '@/render/render-core.js';
 
@@ -107,6 +110,16 @@ const DOTS = 'tone(function (x, y) { return 0.4 * y / H; }, 3);';
 const BOTH = `${MASS} ink(true); if (back) rect(0, 0, W, 40);`;
 const BROKEN = 'line(0, 0, 10, 10;';
 const BLANK = 'dot(3, 3);';
+// Heads: each fills a part of the 56-row strip.
+const STRIP = 'rect(0, 30, W, H - 30); disc(60, 0, 20);';
+const BAND = 'rect(0, 0, 120, H); ink(false); line(0, 28, W, 28, 3);';
+// A piece with no beginning at its top edge: strands that come in over it.
+// RUNS is the same program with each strand started 300 rows higher, on
+// the same line.
+const STRANDS =
+  'for (var k = 0; k < 12; k++) { var x = 20 + k * 18; line(x, 0, 124, 600, 2); }';
+const RUNS =
+  'for (var k = 0; k < 12; k++) { var x = 20 + k * 18; line(x + (x - 124) / 2, -300, 124, 600, 2); }';
 
 const count = (dots: Uint8Array) => dots.reduce((n, d) => n + d, 0);
 const at = (dots: Uint8Array, x: number, y: number) => dots[y * ART_W + x];
@@ -223,6 +236,95 @@ describe('a drawing program', () => {
         await draw(probe('typeof left !== "undefined" || ({}).left === 1')),
       ),
     ).toBe(0);
+  });
+});
+
+describe('a taller sheet', () => {
+  it('gives a program rows above its field, and leaves the field as it was', async () => {
+    // every tool that goes over the whole field, and one that reads it
+    const ALL = `${LINES} ${MASS} ink(true); mask(function (x, y) { return x < 124; }); hatch(9, 0.7, 2); mask(); tone(function (x, y) { return 0.3; }, 3); if (get(10, 10)) disc(200, 40, 9);`;
+    for (const program of [LINES, MASS, DOTS, STRANDS, ALL]) {
+      const field = await draw(program);
+      const sheet = await draw(program, { up: 232 });
+      expect(sheet).toHaveLength(ART_W * (232 + ART_H));
+      expect(sheet.slice(232 * ART_W)).toEqual(field);
+    }
+    // these pieces stop at the field's edge: a strand that starts on the
+    // edge is one dot over it, and nothing is higher
+    expect(
+      count((await draw(STRANDS, { up: 232 })).slice(0, 231 * ART_W)),
+    ).toBe(0);
+
+    // a program that draws at negative y draws there: lines, shapes, and
+    // the tools that go over the whole sheet
+    const up = 100;
+    const above = async (program: string) =>
+      (await draw(program, { up })).slice(0, up * ART_W);
+    expect(count(await above('rect(0, -50, W, 10);'))).toBe(ART_W * 10);
+    expect(count(await above('disc(124, -50, 10);'))).toBeGreaterThan(280);
+    expect(
+      count(await above('fill([[0, -90], [W, -90], [124, -10]]);')),
+    ).toBeGreaterThan(8000);
+    expect(count(await above('line(0, -80, W, -20, 4);'))).toBeGreaterThan(800);
+    const toned = count(await above('tone(0.25, 2);'));
+    expect(toned / (up * ART_W)).toBeCloseTo(0.25, 1);
+    expect(count(await above('hatch(10, 0, 2);'))).toBeGreaterThan(4000);
+    expect(
+      count(
+        await above(
+          'mask(function (x, y) { return y < -60; }); rect(0, -100, W, 100);',
+        ),
+      ),
+    ).toBe(ART_W * 40);
+    // a strand started higher on the same line leaves the field nearly as
+    // it was, and passes through the rows above
+    const strands = await draw(STRANDS);
+    const run = await draw(RUNS, { up: 232 });
+    let differ = 0;
+    for (let i = 0; i < strands.length; i++) {
+      if (strands[i] !== run[232 * ART_W + i]) differ++;
+    }
+    expect(differ / count(strands)).toBeLessThan(0.1);
+    expect(count(run.slice(0, HEAD_H * ART_W))).toBeGreaterThan(400);
+
+    // the rows above are limited, and a strange number is none
+    expect(await draw(BLANK, { up: 100_000 })).toHaveLength(
+      ART_W * (480 + ART_H),
+    );
+    expect(await draw(BLANK, { up: -5 })).toHaveLength(ART_W * ART_H);
+  }, 60_000);
+});
+
+describe("the head's field", () => {
+  it('is a strip 56 rows tall that a program draws, packs, shows and measures like the artwork', async () => {
+    const dots = await draw('rect(0, H - 10, W, 10); dot(W - 1, 0);', {
+      h: HEAD_H,
+    });
+    expect(dots).toHaveLength(ART_W * HEAD_H);
+    expect(count(dots)).toBe(ART_W * 10 + 1);
+    expect(at(dots, 0, HEAD_H - 1)).toBe(1);
+    expect(at(dots, ART_W - 1, 0)).toBe(1);
+    expect(unpack(pack(dots), HEAD_H)).toEqual(dots);
+    const png = inkOf(toPng(dots, 4));
+    expect([png.width, png.height, png.gray]).toEqual([
+      ART_W * 4,
+      HEAD_H * 4,
+      0,
+    ]);
+    expect(measure(dots).facts.ink).toBeCloseTo(10 / HEAD_H, 2);
+    expect(
+      measure(await draw('rect(0, 0, W, H);', { h: HEAD_H })).problems[0],
+    ).toContain('100% of the field is black');
+    // mirrored left to right: the dot at the right end of the top row is
+    // at its left end, and twice mirrored is the field again
+    const flipped = mirrored(dots);
+    expect(at(flipped, 0, 0)).toBe(1);
+    expect(at(flipped, ART_W - 1, 0)).toBe(0);
+    expect(count(flipped)).toBe(count(dots));
+    expect(mirrored(flipped)).toEqual(dots);
+    // the guide tells the program the size of the field it has
+    expect(guide(HEAD_H)).toContain('the field: 248 by 56 dots');
+    expect(GUIDE).toBe(guide(ART_H));
   });
 });
 
@@ -352,7 +454,9 @@ const kind = (req: Req) =>
   'directions' in req.schema.shape
     ? 'write'
     : 'program' in req.schema.shape
-      ? 'revise'
+      ? req.prompt.startsWith('You make the head')
+        ? 'head'
+        : 'revise'
       : 'verdict';
 const calls = (of?: string) =>
   (generateObject.mock.calls.map((c) => c[0]) as Req[]).filter(
@@ -370,15 +474,26 @@ const DIRECTIONS = [
 ];
 // The LLM for a whole Generate: it writes the three directions, and
 // answers as the art director and the revising designer from the lists.
+// Asked for a head it answers from `heads`, or with STRIP when the test
+// gives none.
 function llm({
   verdicts = [] as object[],
   revisions = [] as string[],
   directions = DIRECTIONS as object[],
+  heads = undefined as (string | object)[] | undefined,
 } = {}) {
-  const left = { verdicts: [...verdicts], revisions: [...revisions] };
+  const left = {
+    verdicts: [...verdicts],
+    revisions: [...revisions],
+    heads: heads && [...heads],
+  };
   generateObject.mockImplementation(async (req: Req) => {
     if (kind(req) === 'write') return { directions };
     if (kind(req) === 'verdict') return left.verdicts.shift();
+    if (kind(req) === 'head') {
+      const head = left.heads ? left.heads.shift() : STRIP;
+      return typeof head === 'string' ? { runs: false, program: head } : head;
+    }
     return { program: left.revisions.shift() };
   });
 }
@@ -448,7 +563,7 @@ describe('the bookmark module', () => {
     expect(BRIEF).toContain('more than 60% black scorches');
   });
 
-  it('goes stage by stage: write, pick, revise, judge', async () => {
+  it('goes stage by stage: write, pick, revise, judge, head', async () => {
     llm({
       verdicts: [verdict(2, false), verdict(2, true, 'Nothing.')],
       revisions: [BOTH],
@@ -458,10 +573,11 @@ describe('the bookmark module', () => {
       'Drew 3 directions. Choosing one.',
       'Chose LOSS. Revising it.',
       'Revised. Judging the revision.',
+      'Making the head.',
       undefined,
     ]);
-    expect(steps.map((s) => s.more)).toEqual([true, true, true, false]);
-    expect(generateObject).toHaveBeenCalledTimes(4);
+    expect(steps.map((s) => s.more)).toEqual([true, true, true, true, false]);
+    expect(generateObject).toHaveBeenCalledTimes(5);
 
     // every call: the first of the slip's models, at the temperature
     // Gemini asks for, with a schema the provider takes
@@ -529,11 +645,33 @@ describe('the bookmark module', () => {
     expect(judge.prompt).toContain("Picture 2 is the designer's revision");
     expect(judge.prompt).not.toContain('hole cut');
 
-    // done: the revision, with the back its program draws
-    const last = steps[3];
+    // head: the designer gets the head's brief, a kit for the strip, the
+    // piece that was kept as a picture and as its program, and where the
+    // piece lies under the strip
+    const [head] = calls('head');
+    expect(head.prompt).toContain(HEAD_BRIEF);
+    expect(head.prompt).toContain(guide(HEAD_H));
+    expect(head.prompt).not.toContain(GUIDE);
+    expect(head.prompt).toContain(
+      `The piece is LOSS (A mass with a hole cut in it.). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${BOTH}`,
+    );
+    expect(head.prompt).toMatch(
+      /the piece's field begins \d+ rows under the foot of the head's strip/,
+    );
+    expect(head.prompt).toContain('Make the head for this piece');
+    expect(head.images).toEqual([judge.images?.[1]]);
+    expect(steps[3].data?.front_head).toBeUndefined(); // not made yet
+
+    // done: the revision, with the back its program draws, and the head
+    // at the top of both faces
+    const strip = await draw(STRIP, { h: HEAD_H });
+    expect(strip).toHaveLength(ART_W * HEAD_H);
+    const last = steps[4];
     expect(last.data?.front_art).toBe(toPng(turned(both)));
     expect(last.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
     expect(last.data?.back_art).not.toBe(toPng(turned(both)));
+    expect(last.data?.front_head).toBe(toPng(turned(strip)));
+    expect(last.data?.back_head).toBe(toPng(mirrored(strip)));
     // every version that drew stays, with what the art director did
     expect(last.state).toEqual({
       count: 1,
@@ -582,9 +720,11 @@ describe('the bookmark module', () => {
             bits: pack(both),
           },
         ],
+        heads: [{ id: 'h1', for: 'r1', program: STRIP, bits: pack(strip) }],
         best: 'r1',
         picked: 'd2',
         shown: '1.r1',
+        head: '1.h1',
         past: [],
       },
     });
@@ -603,8 +743,10 @@ describe('the bookmark module', () => {
     const names = (state: object) =>
       choices({ state }).items.map((v) => [v.id, v.label, v.status, v.shown]);
 
-    // while Generate works: the directions, then the choice, then a revision
+    // while Generate works: the directions, then the choice, then a
+    // revision. Nothing can be refined until it is over.
     expect(choices({ state: {} })).toEqual({ items: [] });
+    expect(choices({ state: steps[1].state }).refine).toBeUndefined();
     expect(names(steps[0].state)).toEqual([
       ['1.d1', 'Direction 1', '', true],
       ['1.d2', 'Direction 2', '', false],
@@ -627,11 +769,25 @@ describe('the bookmark module', () => {
         ['1.d3', 'Direction 3', '', false],
         ['1.r1', 'Revision 1', 'Kept', true],
         ['1.r2', 'Revision 2', '', false],
+        ['h0', 'No head', '', false],
+        ['1.h1', 'Head 1', '', true],
       ],
     );
     expect(listed.note).toBe("The art director's doubts: Worse.");
     const lines = await draw(LINES);
+    const strip = await draw(STRIP, { h: HEAD_H });
     expect(listed.items[0].image).toBe(toPng(lines));
+    // the head is a set of its own, with its own size
+    expect(listed.items.at(-1)).toMatchObject({
+      group: 'Heads',
+      height: HEAD_H,
+      image: toPng(strip),
+    });
+    expect(listed.items[0].group).toBeUndefined();
+    expect(listed.refine).toEqual([
+      { id: 'art', label: 'Refine artwork' },
+      { id: 'head', label: 'Refine head' },
+    ]);
 
     // put the first direction on show: the print's data, and the mark moves
     const shown = await choose({ state: done, ctx, choice: '1.d1' });
@@ -643,6 +799,7 @@ describe('the bookmark module', () => {
         number: 1,
         front: lines,
         back: turned(lines),
+        head: strip, // the head stays when another artwork goes on show
       }),
     );
     expect(
@@ -657,6 +814,8 @@ describe('the bookmark module', () => {
       ['1.d3', '', false],
       ['1.r1', 'Kept', false],
       ['1.r2', '', false],
+      ['h0', '', false],
+      ['1.h1', '', true],
     ]);
     // a version whose program draws its own back gets that back
     const both = await choose({ state: shown.state, ctx, choice: '1.r1' });
@@ -669,6 +828,9 @@ describe('the bookmark module', () => {
     });
 
     await expect(choose({ state: done, ctx, choice: '1.r9' })).rejects.toThrow(
+      'That version is not there.',
+    );
+    await expect(choose({ state: done, ctx, choice: '1.h9' })).rejects.toThrow(
       'That version is not there.',
     );
     await expect(
@@ -686,9 +848,10 @@ describe('the bookmark module', () => {
       'Drew 3 directions. Choosing one.',
       'Chose SNOW. Revising it.',
       'Revised. Judging the revision.',
+      'Making the head.',
       undefined,
     ]);
-    expect(generateObject).toHaveBeenCalledTimes(4); // the least a Generate makes
+    expect(generateObject).toHaveBeenCalledTimes(5); // the least a Generate makes
     // the art director kept the first pick over its revision
     expect(steps.at(-1)).toMatchObject({
       more: false,
@@ -713,7 +876,8 @@ describe('the bookmark module', () => {
     const steps = await generate();
     expect(calls('verdict')).toHaveLength(3);
     expect(calls('revise')).toHaveLength(2);
-    expect(generateObject).toHaveBeenCalledTimes(6); // the most a Generate makes
+    expect(calls('head')).toHaveLength(1);
+    expect(generateObject).toHaveBeenCalledTimes(7); // the most, when nothing is mended
     expect(steps.at(-1)).toMatchObject({
       more: false,
       note: 'Ready, with doubts: It could serve any book.',
@@ -758,6 +922,7 @@ describe('the bookmark module', () => {
       'Revised. Judging the revision.',
       'Chose MEMORY. Revising it.',
       'Revised. Judging the revision.',
+      'Making the head.',
       undefined,
     ]);
     const [, mend] = calls('revise');
@@ -770,7 +935,7 @@ describe('the bookmark module', () => {
     expect(steps.at(-1)?.state.current.lost).toBeUndefined();
     expect(
       choices({ state: steps.at(-1)?.state }).items.map((v) => v.id),
-    ).toEqual(['1.d1', '1.d2', '1.d3', '1.r1']);
+    ).toEqual(['1.d1', '1.d2', '1.d3', '1.r1', 'h0', '1.h1']);
 
     // broken twice: the round is given up, and the page says why
     generateObject.mockReset();
@@ -910,6 +1075,7 @@ describe('the bookmark module', () => {
       'low',
       'low',
       'low',
+      'low',
     ]);
   });
 
@@ -925,6 +1091,7 @@ describe('the bookmark module', () => {
     // refused once, then not asked again
     expect(calls().map((r) => r.model)).toEqual([
       'gemini-strong',
+      'gemini-quick',
       'gemini-quick',
       'gemini-quick',
       'gemini-quick',
@@ -950,6 +1117,7 @@ describe('the bookmark module', () => {
     expect(calls().map((r) => r.model)).toEqual([
       'gemini-strong',
       'gemini-quick',
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -1091,6 +1259,7 @@ describe('the bookmark module', () => {
     const first = (await generate()).at(-1);
     expect(sets(choices({ state: first?.state }).items)).toEqual({
       '': ['1.d1', '1.d2 Kept shown', '1.d3', '1.r1'],
+      Heads: ['h0', '1.h1 shown'],
     });
 
     // a second for the same book: both sets, the newest first
@@ -1100,10 +1269,13 @@ describe('the bookmark module', () => {
     expect(second?.state.current).toMatchObject({ run: 2, number: 1 });
     expect(sets(choices({ state: second?.state }).items)).toEqual({
       'Generate 2': ['2.d1', '2.d2', '2.d3 Chosen', '2.r1 Kept shown'],
+      'Generate 2, heads': ['h0', '2.h1 shown'],
       'Generate 1': ['1.d1', '1.d2 Kept', '1.d3', '1.r1'],
+      'Generate 1, heads': ['1.h1'],
     });
 
-    // a version of the first set goes on show, and prints as it was
+    // a version of the first set goes on show, and prints as it was,
+    // under the head that was on show
     const lines = await draw(LINES);
     const shown = await choose({ state: second?.state, ctx, choice: '1.d1' });
     expect(shown.data).toEqual(
@@ -1114,8 +1286,14 @@ describe('the bookmark module', () => {
         number: 1,
         front: lines,
         back: turned(lines),
+        head: await draw(STRIP, { h: HEAD_H }),
       }),
     );
+    expect(shown.state.current).toMatchObject({ shown: '1.d1', head: '2.h1' });
+    // a head of the first set goes on show too, and the artwork stays
+    const headed = await choose({ state: shown.state, ctx, choice: '1.h1' });
+    expect(headed.state.current).toMatchObject({ shown: '1.d1', head: '1.h1' });
+    expect(headed.data.front_art).toBe(shown.data.front_art);
     expect(sets(choices({ state: shown.state }).items)['Generate 1']).toEqual([
       '1.d1 shown',
       '1.d2 Kept',
@@ -1144,7 +1322,9 @@ describe('the bookmark module', () => {
     expect(Object.keys(sets(choices({ state: working.state }).items))).toEqual([
       'Generate 3',
       'Generate 2',
+      'Generate 2, heads',
       'Generate 1',
+      'Generate 1, heads',
     ]);
     expect(calls('write')[0].prompt).toContain(
       'Your last piece for this book was SNOW',
@@ -1160,10 +1340,13 @@ describe('the bookmark module', () => {
     generateObject.mockReset();
     llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const fourth = (await generate(third.state)).at(-1);
+    // (the third was left before it had a head)
     expect(Object.keys(sets(choices({ state: fourth?.state }).items))).toEqual([
       'Generate 4',
+      'Generate 4, heads',
       'Generate 3',
       'Generate 2',
+      'Generate 2, heads',
     ]);
 
     // another book starts again
@@ -1175,6 +1358,7 @@ describe('the bookmark module', () => {
     expect(other?.state.current).toMatchObject({ run: 1, number: 2, past: [] });
     expect(sets(choices({ state: other?.state }).items)).toEqual({
       '': ['1.d1 Kept shown', '1.d2', '1.d3', '1.r1'],
+      Heads: ['h0', '1.h1 shown'],
     });
   });
 
@@ -1184,14 +1368,29 @@ describe('the bookmark module', () => {
       string,
       unknown
     >;
-    // as the last version of this file left it: no book, no run, a bare id
-    const { book: _book, run: _run, past: _past, ...old } = now;
+    // as an older version of this file left it: no book, no run, no head,
+    // a bare id
+    const {
+      book: _book,
+      run: _run,
+      past: _past,
+      heads: _heads,
+      head: _head,
+      ...old
+    } = now;
     const state = { count: 1, current: { ...old, shown: 'd3' } };
+    const listed = choices({ state });
     expect(
-      choices({ state }).items.map((v) => `${v.id}${v.shown ? ' shown' : ''}`),
+      listed.items.map((v) => `${v.id}${v.shown ? ' shown' : ''}`),
     ).toEqual(['1.d1', '1.d2', '1.d3 shown', '1.r1']);
+    // a piece from before there were heads can be given one
+    expect(listed.refine).toEqual([
+      { id: 'art', label: 'Refine artwork' },
+      { id: 'head', label: 'Make head' },
+    ]);
     const shown = await choose({ state, ctx, choice: '1.d1' });
     expect(shown.state.current.shown).toBe('1.d1');
+    expect(shown.data.front_head).toBeUndefined();
 
     generateObject.mockReset();
     llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
@@ -1202,11 +1401,651 @@ describe('the bookmark module', () => {
       'Generate 2',
       'Generate 2',
       'Generate 2',
+      'Generate 2, heads',
+      'Generate 2, heads',
       'Generate 1',
       'Generate 1',
       'Generate 1',
       'Generate 1',
     ]);
+  });
+
+  it('sends a head that does not draw back to the designer once, and the piece goes without one after that', async () => {
+    // mended at the second try
+    llm({
+      verdicts: [verdict(1, true), verdict(1, true)],
+      revisions: [MASS],
+      heads: [BROKEN, BAND],
+    });
+    let steps = await generate();
+    expect(steps.slice(-3).map((s) => s.note)).toEqual([
+      'Making the head.',
+      'The head did not draw. Mending it.',
+      undefined,
+    ]);
+    const [, mend] = calls('head');
+    expect(mend.prompt).toContain(
+      `it could not be used: The program failed: SyntaxError: expecting ',' (line 1).\n\n${BROKEN}\n\nMend it`,
+    );
+    const band = await draw(BAND, { h: HEAD_H });
+    expect(steps.at(-1)?.data?.back_head).toBe(toPng(mirrored(band)));
+    expect(steps.at(-1)?.state.current).toMatchObject({
+      heads: [{ id: 'h1', for: 'd1', program: BAND }],
+      head: '1.h1',
+    });
+    expect(steps.at(-1)?.state.current.lost).toBeUndefined();
+
+    // broken twice, or blank: the piece is ready without a head, the page
+    // says why, and the owner can have one made
+    generateObject.mockReset();
+    llm({
+      verdicts: [verdict(1, true), verdict(1, true)],
+      revisions: [MASS],
+      heads: [BROKEN, BLANK],
+    });
+    steps = await generate();
+    expect(calls('head')).toHaveLength(2);
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      note: 'Ready. See the preview. The head could not be drawn: Almost nothing is drawn.',
+    });
+    expect(steps.at(-1)?.data).toMatchObject({ concept: 'MEMORY' });
+    expect(steps.at(-1)?.data?.front_head).toBeUndefined();
+    expect(steps.at(-1)?.state.current).toMatchObject({ heads: [] });
+    expect(steps.at(-1)?.state.current.head).toBeUndefined();
+    expect(choices({ state: steps.at(-1)?.state }).refine?.[1]).toEqual({
+      id: 'head',
+      label: 'Make head',
+    });
+
+    // the call for the head fails: the same
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
+    const answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (kind(req) === 'head') throw new Error('Gemini 500: oops');
+      return answer?.(req);
+    });
+    steps = await generate();
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      note: 'Ready. See the preview. The head was not made: Gemini 500: oops',
+    });
+    expect(steps.at(-1)?.data?.front_head).toBeUndefined();
+  });
+
+  it('makes a head that runs on from the piece on a taller sheet, and checks that the piece is still there', async () => {
+    const strands = [
+      {
+        word: 'RAIN',
+        idea: 'Strands that come in over the top.',
+        program: STRANDS,
+      },
+      DIRECTIONS[1],
+      DIRECTIONS[2],
+    ];
+    llm({
+      directions: strands,
+      verdicts: [verdict(1, false), verdict(1, true)],
+      revisions: [MASS],
+      heads: [{ runs: true, program: RUNS }],
+    });
+    const last = (await generate()).at(-1);
+    // the designer is told the two ways, and where the head is in the
+    // piece's frame on each face
+    const up = 1120 - 640 - (last?.data?.front_top as number);
+    const down = last?.data?.back_top as number;
+    const [asked] = calls('head');
+    expect(asked.prompt).toContain('THE PIECE RUNNING ON (runs: true)');
+    expect(asked.prompt).toContain(
+      `In the piece's frame the head is the 56 rows from y = ${-up} on the front, and from y = ${-down} on the back.`,
+    );
+    expect('runs' in asked.schema.shape).toBe(true);
+
+    // the head is the rows of the taller sheet that lie where the head is
+    const sheet = await draw(RUNS, { up });
+    const strip = sheet.slice(0, ART_W * HEAD_H);
+    expect(count(strip)).toBeGreaterThan(400);
+    expect(last?.state.current.heads).toEqual([
+      { id: 'h1', for: 'd1', program: RUNS, bits: pack(strip), runs: true },
+    ]);
+    expect(last?.data?.front_head).toBe(toPng(turned(strip)));
+    // this program never reads back: the back's head is mirrored
+    expect(last?.data?.back_head).toBe(toPng(mirrored(strip)));
+    expect(last?.data?.front_art).toBe(toPng(turned(await draw(STRANDS))));
+    expect(choices({ state: last?.state }).items.at(-1)).toMatchObject({
+      id: '1.h1',
+      status: 'Runs on',
+      shown: true,
+    });
+
+    // a program that reads back draws the back's head too, at the back's
+    // own distance from its artwork
+    const state = last?.state as { current: Record<string, unknown> };
+    generateObject.mockReset();
+    const BOTH_FACES = `${RUNS} if (back) rect(0, -400, 60, 400);`;
+    llm({ heads: [{ runs: true, program: BOTH_FACES }] });
+    const own = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(calls('head')[0].prompt).toContain(
+      `It is the piece running on. This program draws it:\n\n${RUNS}`,
+    );
+    expect(own.data?.back_head).toBe(
+      toPng(
+        (await draw(BOTH_FACES, { back: true, up: down })).slice(
+          0,
+          ART_W * HEAD_H,
+        ),
+      ),
+    );
+    expect(own.state.current).toMatchObject({ head: '1.h2' });
+
+    // the piece is not in its field any more: back to the designer once,
+    // who may then answer with a picture of its own
+    generateObject.mockReset();
+    llm({
+      heads: [
+        { runs: true, program: `${MASS} ink(true); rect(0, -300, W, 300);` },
+        STRIP,
+      ],
+    });
+    const first = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(first.more).toBe(true);
+    const mended = await prepare({
+      config,
+      state: first.state,
+      ctx,
+      resume: true,
+    });
+    expect(calls('head')[1].prompt).toMatch(
+      /as the piece running on, and it could not be used: In its field the program does not draw the piece as it is: \d+% of the ink is in another place\./,
+    );
+    expect(mended.note).toBe('Refined the head. See the preview.');
+    expect(mended.state.current.heads.at(-1)).toEqual({
+      id: 'h2',
+      for: 'd1',
+      program: STRIP,
+      bits: pack(await draw(STRIP, { h: HEAD_H })),
+    });
+
+    // nothing reaches the head (the piece's program unchanged), and the
+    // same answer again: the head is given up and what was on show stays
+    generateObject.mockReset();
+    const SAME = { runs: true, program: STRANDS };
+    llm({ heads: [SAME, SAME] });
+    const bare = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    await expect(
+      prepare({ config, state: bare.state, ctx, resume: true }),
+    ).rejects.toThrow(
+      `The head was not refined: Nothing reaches the head: the rows from y = ${-up} to y = ${-up + 55} are bare.`,
+    );
+
+    // in a Generate, a head that cannot run on twice leaves the piece
+    // without a head, and the page says why
+    generateObject.mockReset();
+    llm({
+      directions: strands,
+      verdicts: [verdict(1, false), verdict(1, true)],
+      revisions: [MASS],
+      heads: [SAME, SAME],
+    });
+    const none = (await generate()).at(-1);
+    expect(none?.note).toContain(
+      'The head could not be drawn: Nothing reaches the head',
+    );
+    expect(none?.data?.front_head).toBeUndefined();
+  }, 60_000);
+
+  // A finished Generate to refine: the art director kept the first
+  // direction (LINES) and has doubts.
+  async function finished(doubts = 'Too even.') {
+    llm({
+      verdicts: [verdict(1, false), verdict(1, !doubts, doubts || 'Nothing.')],
+      revisions: [MASS],
+    });
+    const done = (await generate()).at(-1);
+    generateObject.mockReset();
+    return done?.state as { count: number; current: Record<string, unknown> };
+  }
+  const ids = (state: object) =>
+    choices({ state }).items.map((v) => `${v.id}${v.shown ? ' shown' : ''}`);
+
+  it('refines the artwork on show to the note, as one more version, and keeps the head', async () => {
+    const state = await finished();
+    llm({ revisions: [DOTS] });
+    const out = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: 'Make it rain.' },
+    });
+    expect(out).toMatchObject({
+      more: false,
+      note: 'Refined the artwork. See the preview.',
+    });
+    expect(generateObject).toHaveBeenCalledTimes(1);
+
+    // one call: the designer gets its program, the picture and the note
+    const [req] = calls('revise');
+    const lines = await draw(LINES);
+    expect(req).toMatchObject({ model: 'gemini-strong', temperature: 1 });
+    expect(req.prompt).toContain(BRIEF);
+    expect(req.prompt).toContain(
+      `This is your program for the piece MEMORY (Level lines that drift.):\n\n${LINES}`,
+    );
+    expect(req.prompt).toContain(
+      'The reader who will use this bookmark has looked at the piece and asks:\nMake it rain.',
+    );
+    expect(req.prompt).not.toContain('The art director');
+    expect(req.images).toEqual([
+      { mimeType: 'image/png', data: toPng(lines, 2).split(',')[1] },
+    ]);
+
+    // the new version is on show; every other version and the head stay
+    const dots = await draw(DOTS);
+    const strip = await draw(STRIP, { h: HEAD_H });
+    expect(ids(out.state)).toEqual([
+      '1.d1',
+      '1.d2',
+      '1.d3',
+      '1.r1',
+      '1.u1 shown',
+      'h0',
+      '1.h1 shown',
+    ]);
+    expect(choices({ state: out.state }).items[4]).toMatchObject({
+      label: 'Refinement 1',
+      status: '',
+      image: toPng(dots),
+    });
+    expect(out.data).toEqual(
+      bookmarkData({
+        title: 'Norwegian Wood',
+        author: 'Haruki Murakami',
+        word: 'MEMORY',
+        number: 1,
+        front: dots,
+        back: turned(dots),
+        head: strip,
+      }),
+    );
+    expect(out.state.current).toMatchObject({
+      stage: 'done',
+      best: 'd1', // the piece the next Generate knows of is the kept one
+      shown: '1.u1',
+      head: '1.h1',
+    });
+    expect(out.state.current.job).toBeUndefined();
+
+    // a refinement can be refined again, and the first one stays
+    generateObject.mockReset();
+    llm({ revisions: [BOTH] });
+    const again = await prepare({
+      config,
+      state: out.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(calls('revise')[0].prompt).toContain(`:\n\n${DOTS}`);
+    expect(ids(again.state).slice(4)).toEqual([
+      '1.u1',
+      '1.u2 shown',
+      'h0',
+      '1.h1 shown',
+    ]);
+    // a version that draws its own back gets that back
+    expect(again.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
+  });
+
+  it('refines with no note to the art director’s doubts, or to the designer’s own second look', async () => {
+    // the kept piece, with doubts on record: they stand in for a note
+    let state = await finished('Too even.');
+    llm({ revisions: [DOTS] });
+    await prepare({ config, state, ctx, request: { part: 'art', note: '' } });
+    expect(calls('revise')[0].prompt).toContain(
+      "The art director, who saw only the picture and the book's title, says:\nWhat is weak: Too even.",
+    );
+    expect(calls('revise')[0].prompt).toContain(
+      'Revise the program to answer the art director.',
+    );
+
+    // another version on show: the doubts were not about it
+    generateObject.mockReset();
+    llm({ revisions: [DOTS] });
+    const other = await choose({ state, ctx, choice: '1.d2' });
+    await prepare({
+      config,
+      state: other.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(calls('revise')[0].prompt).toContain(
+      'No one has said what to change. Look at the piece as an art director would',
+    );
+    expect(calls('revise')[0].prompt).not.toContain('What is weak');
+
+    // the art director was satisfied: the same
+    state = await finished('');
+    llm({ revisions: [DOTS] });
+    await prepare({ config, state, ctx, request: { part: 'art', note: '' } });
+    expect(calls('revise')[0].prompt).toContain(
+      'No one has said what to change.',
+    );
+  });
+
+  it('refines the head on show, or makes one for a piece that has none, and keeps the artwork', async () => {
+    const state = await finished();
+    llm({ heads: [BAND] });
+    const out = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: 'Darker on the left.' },
+    });
+    expect(out).toMatchObject({
+      more: false,
+      note: 'Refined the head. See the preview.',
+    });
+    expect(generateObject).toHaveBeenCalledTimes(1);
+
+    // the designer gets the piece and the head as it is, each as a picture
+    // and as its program, and the note
+    const [req] = calls('head');
+    const lines = await draw(LINES);
+    const strip = await draw(STRIP, { h: HEAD_H });
+    expect(req.prompt).toContain(HEAD_BRIEF);
+    expect(req.prompt).toContain(`This program draws it:\n\n${LINES}`);
+    expect(req.prompt).toContain(
+      `The second picture is the head as it is now, at four pixels to a dot. It is a picture of its own. This program draws it:\n\n${STRIP}`,
+    );
+    expect(req.prompt).toContain(
+      'has looked at the head and asks:\nDarker on the left.',
+    );
+    expect(req.images).toEqual([
+      { mimeType: 'image/png', data: toPng(lines, 2).split(',')[1] },
+      { mimeType: 'image/png', data: toPng(strip, 4).split(',')[1] },
+    ]);
+
+    const band = await draw(BAND, { h: HEAD_H });
+    expect(ids(out.state)).toEqual([
+      '1.d1 shown',
+      '1.d2',
+      '1.d3',
+      '1.r1',
+      'h0',
+      '1.h1',
+      '1.h2 shown',
+    ]);
+    expect(out.data?.front_head).toBe(toPng(turned(band)));
+    expect(out.data?.front_art).toBe(toPng(turned(lines)));
+    expect(out.state.current).toMatchObject({ shown: '1.d1', head: '1.h2' });
+    expect(out.state.current.heads).toMatchObject([
+      { id: 'h1', for: 'd1' },
+      { id: 'h2', for: 'd1', program: BAND },
+    ]);
+
+    // another artwork goes on show and the head stays: the designer is told
+    // that the head was made for another version, and makes it for this one
+    generateObject.mockReset();
+    llm({ heads: [BAND] });
+    const other = await choose({ state, ctx, choice: '1.d2' });
+    const fitted = await prepare({
+      config,
+      state: other.state,
+      ctx,
+      request: { part: 'head', note: 'Keep the sun.' },
+    });
+    const [foreign] = calls('head');
+    expect(foreign.prompt).toContain(
+      'It was made for another version of the artwork.',
+    );
+    expect(foreign.prompt).toContain('asks, of the head:\nKeep the sun.');
+    expect(foreign.prompt).toContain(
+      'Keep from the present head only what still answers the piece.',
+    );
+    expect(foreign.prompt).toContain(`This program draws it:\n\n${MASS}`);
+    expect(fitted.state.current.heads).toMatchObject([
+      { id: 'h1', for: 'd1' },
+      { id: 'h2', for: 'd2' },
+    ]);
+
+    // no head: the owner can always have the plain rule back, and a head
+    // again after that
+    const none = await choose({ state: out.state, ctx, choice: 'h0' });
+    expect(none.state.current).toMatchObject({ shown: '1.d1', head: '' });
+    expect(none.data.front_head).toBeUndefined();
+    expect(none.data.back_head).toBeUndefined();
+    expect(none.data.front_art).toBe(toPng(turned(lines)));
+    const plain = choices({ state: none.state });
+    expect(ids(none.state).slice(4)).toEqual(['h0 shown', '1.h1', '1.h2']);
+    expect(plain.items[4]).toMatchObject({
+      label: 'No head',
+      group: 'Heads',
+      height: HEAD_H,
+    });
+    // its picture is what prints there: bare paper and the rule
+    const rule = inkOf(plain.items[4].image);
+    expect([rule.width, rule.height]).toEqual([ART_W, HEAD_H]);
+    expect(count(rule.bits)).toBe(ART_W * 2);
+    expect(plain.refine?.[1]).toEqual({ id: 'head', label: 'Make head' });
+    const back = await choose({ state: none.state, ctx, choice: '1.h1' });
+    expect(back.data.back_head).toBe(toPng(mirrored(strip)));
+
+    // a head whose program draws the back itself gets that drawing on the
+    // back; one that does not is mirrored there
+    generateObject.mockReset();
+    const OWN = `${STRIP} if (back) rect(200, 0, 48, 20);`;
+    llm({ heads: [OWN] });
+    const own = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(calls('head')[0].prompt).toContain(
+      "the back's head is the front's mirrored left to right",
+    );
+    expect(own.data?.front_head).toBe(
+      toPng(turned(await draw(OWN, { h: HEAD_H }))),
+    );
+    expect(own.data?.back_head).toBe(
+      toPng(await draw(OWN, { back: true, h: HEAD_H })),
+    );
+    expect(out.data?.back_head).toBe(toPng(mirrored(band)));
+
+    // a piece with no head: the first one is made, to the note
+    generateObject.mockReset();
+    llm({ heads: [BAND] });
+    const { heads: _heads, head: _head, ...bare } = state.current;
+    const made = await prepare({
+      config,
+      state: { ...state, current: bare },
+      ctx,
+      request: { part: 'head', note: 'A horizon.' },
+    });
+    expect(made.note).toBe('Made the head. See the preview.');
+    expect(calls('head')[0].prompt).toContain('asks, of the head:\nA horizon.');
+    expect(calls('head')[0].prompt).toContain('Make the head for this piece');
+    expect(calls('head')[0].images).toHaveLength(1);
+    expect(made.state.current).toMatchObject({ head: '1.h1' });
+    expect(made.data?.back_head).toBe(toPng(mirrored(band)));
+  });
+
+  it('sends a refinement that cannot be used back to the designer once, then gives it up', async () => {
+    const state = await finished();
+    llm({ revisions: [BROKEN, DOTS] });
+    const first = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: 'More air.' },
+    });
+    expect(first).toMatchObject({
+      more: true,
+      note: 'The artwork did not draw. Mending it.',
+    });
+    expect(first.data).toBeUndefined();
+    expect(ids(first.state)).toEqual(ids(state)); // nothing new yet
+    const second = await prepare({
+      config,
+      state: first.state,
+      ctx,
+      resume: true,
+    });
+    expect(second).toMatchObject({
+      more: false,
+      note: 'Refined the artwork. See the preview.',
+    });
+    const [, mend] = calls('revise');
+    expect(mend.prompt).toContain(`${BROKEN}\n\nMend it`);
+    expect(mend.prompt).toContain('asks:\nMore air.');
+    expect(second.state.current).toMatchObject({ shown: '1.u1' });
+
+    // broken twice, and a program that changes nothing: the owner is told,
+    // and what was on show stays
+    for (const [answers, fault] of [
+      [[BROKEN, BROKEN], 'The artwork was not refined: The program failed'],
+      [[LINES, LINES], 'The artwork was not refined: It is the same program'],
+    ] as const) {
+      generateObject.mockReset();
+      llm({ revisions: [...answers] });
+      const one = await prepare({
+        config,
+        state,
+        ctx,
+        request: { part: 'art', note: '' },
+      });
+      await expect(
+        prepare({ config, state: one.state, ctx, resume: true }),
+      ).rejects.toThrow(fault);
+    }
+
+    // a version that draws but prints badly is kept, and the page says so
+    generateObject.mockReset();
+    llm({ revisions: ['rect(0, 0, W, 450);'] });
+    const heavy = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: 'Blacker.' },
+    });
+    expect(heavy.note).toBe(
+      'Refined the artwork. See the preview. It may print badly: 70% of the field is black. More than 60% scorches and curls the paper. Open it up.',
+    );
+
+    // a slow call is tried again with less thinking, once
+    generateObject.mockReset();
+    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    const slow = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(slow).toMatchObject({
+      more: true,
+      note: 'Gemini was slow. Trying again with less thinking.',
+    });
+    await expect(
+      prepare({ config, state: slow.state, ctx, resume: true }),
+    ).rejects.toThrow('Gemini timed out');
+    generateObject.mockReset();
+    llm({ heads: [BAND] });
+    const retried = await prepare({
+      config,
+      state: slow.state,
+      ctx,
+      resume: true,
+    });
+    expect(retried.more).toBe(false);
+    expect(calls('head')[0].thinking).toBe('low');
+  });
+
+  it('refines only after a Generate, keeps six refinements, and adds to the run of the version on show', async () => {
+    await expect(
+      prepare({ config, state: {}, ctx, request: { part: 'art', note: '' } }),
+    ).rejects.toThrow('Generate a design first.');
+    llm();
+    const working = await prepare({ config, state: {}, ctx });
+    await expect(
+      prepare({
+        config,
+        state: working.state,
+        ctx,
+        request: { part: 'art', note: '' },
+      }),
+    ).rejects.toThrow('Generate a design first.');
+    let state = await finished();
+    await expect(
+      prepare({ config, state, ctx, request: { part: 'tab', note: '' } }),
+    ).rejects.toThrow('That cannot be refined.');
+    expect(generateObject).not.toHaveBeenCalled();
+
+    // seven refinements: the oldest goes
+    for (let n = 1; n <= 7; n++) {
+      generateObject.mockReset();
+      llm({ revisions: [`${LINES} dot(${n}, ${n});`] });
+      const out = await prepare({
+        config,
+        state,
+        ctx,
+        request: { part: 'art', note: '' },
+      });
+      state = out.state as typeof state;
+    }
+    expect(ids(state)).toEqual([
+      '1.d1',
+      '1.d2',
+      '1.d3',
+      '1.r1',
+      '1.u2',
+      '1.u3',
+      '1.u4',
+      '1.u5',
+      '1.u6',
+      '1.u7 shown',
+      'h0',
+      '1.h1 shown',
+    ]);
+
+    // a second Generate, then a version of the first goes on show and is
+    // refined: the new version joins the first run, with the same title
+    // even when the settings have moved on
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
+    const second = (await generate(state)).at(-1);
+    const shown = await choose({ state: second?.state, ctx, choice: '1.d2' });
+    generateObject.mockReset();
+    llm({ revisions: [DOTS] });
+    const out = await prepare({
+      config: { ...config, title: 'Another Book' },
+      state: shown.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(calls('revise')[0].prompt).toContain('The book: "Norwegian Wood"');
+    expect(out.state.current).toMatchObject({ run: 2, shown: '1.u8' });
+    expect(out.data).toMatchObject({
+      title: 'Norwegian Wood',
+      concept: 'LOSS',
+    });
+    const first = choices({ state: out.state }).items.filter(
+      (v) => v.group === 'Generate 1',
+    );
+    expect(first.at(-1)).toMatchObject({ id: '1.u8', shown: true });
   });
 
   it('prepare fails without a title, before any LLM call', async () => {
@@ -1282,6 +2121,63 @@ describe('the Bookmark template', () => {
     expect(long).toBe(`${'x'.repeat(55)}…`);
     expect(bookmarkData({ ...face, title: 'Dune' }).author).toBe('');
   });
+
+  it('prints the head at the fold on both faces, and a rule where a piece has no head', async () => {
+    const dots = await draw(LINES);
+    const strip = await draw(STRIP, { h: HEAD_H });
+    const face = {
+      title: 'Dune',
+      word: 'SAND',
+      number: 3,
+      front: dots,
+      back: dots,
+    };
+    const headed = bookmarkData({ ...face, head: strip });
+    const bare = bookmarkData(face);
+    expect(bare.front_head).toBeUndefined();
+    expect(bare.back_head).toBeUndefined();
+
+    // rows of the print, read at the head's place on a face: the front's
+    // head ends at the fold, upside down, and the back's starts there
+    const rows = async (data: Record<string, unknown>) => {
+      const out = await renderToEscpos(reference.template, data);
+      expect(out.encoding.mode).toBe('raster');
+      expect(out.height).toBeLessThanOrEqual(2400);
+      const printed = PNG.sync.read(out.preview);
+      return (top: number, y: number, x: number) =>
+        printed.data[((top + y) * printed.width + 4 + x) * 4] === 0;
+    };
+    const differs = (
+      ink: (top: number, y: number, x: number) => boolean,
+      field: Uint8Array,
+      top: number,
+      from = 0,
+    ) => {
+      let n = 0;
+      for (let y = from; y < HEAD_H - from; y++) {
+        for (let x = 0; x < ART_W; x++) {
+          if (ink(top, y, x) !== (field[y * ART_W + x] === 1)) n++;
+        }
+      }
+      return n;
+    };
+    const withHead = await rows(headed);
+    // (the two rows at the fold carry its dashes as well)
+    expect(differs(withHead, turned(strip), 1120 - HEAD_H, 2)).toBe(0);
+    expect(differs(withHead, mirrored(strip), 1120, 2)).toBe(0);
+
+    // no head: the strip is bare but for the rule, on both faces
+    const without = await rows(bare);
+    const inked = (top: number) => {
+      const lines = new Set<number>();
+      for (let y = 2; y < HEAD_H - 2; y++) {
+        for (let x = 0; x < ART_W; x++) if (without(top, y, x)) lines.add(y);
+      }
+      return [...lines];
+    };
+    expect(inked(1120)).toEqual([52, 53]);
+    expect(inked(1120 - HEAD_H)).toEqual([2, 3]);
+  }, 60_000);
 
   it('centres the artwork in the room between the text and the rule at the foot', async () => {
     const dots = await draw(LINES);
@@ -1391,19 +2287,23 @@ describe('slips.prepare and slips.run', () => {
         more: true,
         note: 'Revised. Judging the revision.',
       },
+      { prepared: 'bookmark', more: true, note: 'Making the head.' },
       { prepared: 'bookmark', more: false },
     ]);
     const both = await draw(BOTH);
+    const strip = await draw(STRIP, { h: HEAD_H });
     expect((await stored(a.caller))?.data).toMatchObject({
       concept: 'LOSS',
       front_art: toPng(turned(both)),
       back_art: toPng(await draw(BOTH, { back: true })),
+      front_head: toPng(turned(strip)),
+      back_head: toPng(mirrored(strip)),
     });
 
     expect(await slipsRun(a.caller, { id: 'bookmark' })).toEqual({
       ran: 'bookmark',
     });
-    expect(generateObject).toHaveBeenCalledTimes(4);
+    expect(generateObject).toHaveBeenCalledTimes(5);
     expect(await jobsList(a.caller)).toMatchObject([
       {
         name: 'Bookmark: Mere Christianity',
@@ -1431,6 +2331,12 @@ describe('slips.prepare and slips.run', () => {
       ['1.d2', 'Chosen', false],
       ['1.d3', '', false],
       ['1.r1', 'Kept', true],
+      ['h0', '', false],
+      ['1.h1', '', true],
+    ]);
+    expect(got.choices.refine).toEqual([
+      { id: 'art', label: 'Refine artwork' },
+      { id: 'head', label: 'Refine head' },
     ]);
     expect(
       await slipsChoose(a.caller, { id: 'bookmark', choice: '1.d3' }),
@@ -1445,10 +2351,54 @@ describe('slips.prepare and slips.run', () => {
       after.choices.items
         .filter((v: { shown: boolean }) => v.shown)
         .map((v: { id: string }) => v.id),
-    ).toEqual(['1.d3']);
+    ).toEqual(['1.d3', '1.h1']);
     await expect(
       slipsChoose(a.caller, { id: 'bookmark', choice: 'nope' }),
     ).rejects.toMatchObject({ code: 'invalid' });
+
+    // Refine: the owner's request reaches the slip, the new version goes
+    // on show and into the stored sample, and nothing prints
+    generateObject.mockClear();
+    llm({ revisions: [LINES], heads: [BAND] });
+    expect(
+      await slipsPrepare(a.caller, {
+        id: 'bookmark',
+        request: { part: 'art', note: '  Fewer dots.  ' },
+      }),
+    ).toEqual({
+      prepared: 'bookmark',
+      more: false,
+      note: 'Refined the artwork. See the preview.',
+    });
+    expect(calls('revise')[0].prompt).toContain('asks:\nFewer dots.');
+    expect(
+      await slipsPrepare(a.caller, {
+        id: 'bookmark',
+        request: { part: 'head' },
+      }),
+    ).toMatchObject({
+      more: false,
+      note: 'Refined the head. See the preview.',
+    });
+    const band = await draw(BAND, { h: HEAD_H });
+    expect((await stored(a.caller))?.data).toMatchObject({
+      concept: 'SNOW',
+      front_art: toPng(turned(await draw(LINES))),
+      back_head: toPng(mirrored(band)),
+    });
+    const refined = await slipsGet(a.caller, { id: 'bookmark' });
+    expect(
+      refined.choices.items
+        .filter((v: { shown: boolean }) => v.shown)
+        .map((v: { id: string }) => v.id),
+    ).toEqual(['1.u1', '1.h2']);
+    expect(await jobsList(a.caller)).toHaveLength(1); // the one print above
+    await expect(
+      slipsPrepare(a.caller, { id: 'bookmark', request: { part: 'tab' } }),
+    ).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'That cannot be refined.',
+    });
     // a slip with no versions has none to list or to choose
     expect((await slipsGet(a.caller, { id: 'morning-brief' })).choices).toEqual(
       { items: [] },

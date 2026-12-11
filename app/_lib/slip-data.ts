@@ -70,7 +70,10 @@ export type Slip = {
 };
 
 // A module's versions of what it prepared: each a picture with a name, a
-// status and whether it is the one on show; `note` is a sentence about them.
+// status and whether it is the one on show; `height` is the picture's rows
+// of dots when it is not the usual 640. `refine` lists the parts the
+// module can refine now, each with the legend of its key. `note` is a
+// sentence about the versions.
 export type SlipChoices = {
   items: {
     id: string;
@@ -79,7 +82,9 @@ export type SlipChoices = {
     image: string;
     shown: boolean;
     group?: string;
+    height?: number;
   }[];
+  refine?: { id: string; label: string }[];
   note?: string;
 };
 

@@ -5,7 +5,8 @@
 // the slip is (or when a template was last saved) and carries its key
 // well, the red Print test last; a template slip's well also holds Edit
 // (into the Studio) and a two-step Delete. A slip that keeps versions of
-// what it prepared lays them out on the next plate. For a plugin's slip,
+// what it prepared lays them out on the next plate, with the keys that
+// refine the version on show. For a plugin's slip,
 // the Schedule and Settings plates follow (one Save), then its
 // templates, each with a key into the Studio.
 
@@ -118,6 +119,7 @@ export default async function SlipPage({
             <SlipVersions
               id={slip.slug}
               items={slip.versions.items}
+              refine={slip.versions.refine}
               note={slip.versions.note}
             />
           ) : null}

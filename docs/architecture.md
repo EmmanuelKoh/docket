@@ -179,7 +179,7 @@ and write is scoped to the signed-in owner.
 | Page | What it does |
 |------|--------------|
 | Home | Today's receipts at full size, newest first, under the printer's front edge. The printer's state and the jobs waiting. Each slip with its next run and its on/off switch |
-| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings. A plugin that prints on request has Print in place of Print test, and Generate before it when the plugin shows its print first |
+| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings. A plugin that prints on request has Print in place of Print test, and Generate before it when the plugin shows its print first. Such a plugin can list the versions of what it made, and keys that refine the version on show |
 | Studio (`/studio`) | Template editor with a live preview from the real renderer, Save, Delete and Print. Reached from a slip or "New template" |
 | Photo | Upload or shoot a picture, adjust it against a live dithered preview, print it with an optional caption |
 | Tape | Duduk transcription to printed tape. While you record, only the pitch trace draws; the take transcribes after Stop. Saved takes, editing, phrases and per-phrase printing |
@@ -446,18 +446,23 @@ exports:
     calls it when its owner presses Print on its Slips page, and the tick
     never does.
   - Optionally, with a `run` on request,
-    `prepare({ config, state, ctx, resume })` returns
+    `prepare({ config, state, ctx, resume, request? })` returns
     `{ state, data?, more?, note? }`: what the next run prints, got ready
     without printing. `slips.prepare` calls it (the Generate key). A
     module can do the work in steps: `more` says that it has another step,
     which a call with `resume` does. `data` is left out by a step that has
     nothing new to show. `note` is a sentence for the owner about the
-    step.
+    step. With `request` (`{ part, note }`) the module refines one part of
+    what it prepared and keeps the rest: `part` is one of the ids its
+    `choices` list under `refine`, and `note` is what the owner wants
+    changed, which may be empty.
   - Optionally, with `prepare`, the versions of what it prepared:
-    `choices({ state })` returns `{ items, note? }`, each item
-    `{ id, label, status, image, shown, group? }` with `image` a data:
-    URL and `group` the name of its set when there are several
-    (`slips.get` answers it as `choices`), and
+    `choices({ state })` returns `{ items, refine?, note? }`, each item
+    `{ id, label, status, image, shown, group?, height? }` with `image` a
+    data: URL, `group` the name of its set when there are several and
+    `height` the picture's rows of dots when it is not 640. `refine` lists
+    the parts the module can refine now, each `{ id, label }` with the
+    legend of its key (`slips.get` answers all of it as `choices`), and
     `choose({ config, state, ctx, choice })` returns `{ state, data }` for
     the version to put on show (`slips.choose`).
   - `onMessage(envelope, { config, state, ctx })` returns
@@ -509,14 +514,16 @@ one. The slip must be on. The run sets `lastRunAt`, and a failure sets
 `lastError` and answers `unavailable` (502) with the failure's message. A
 scheduled slip's next run does not move.
 
-`slips.prepare` takes `{ id, resume? }` and calls the module's `prepare`
-the same way. It stores the returned `data`, when there is any, as the
+`slips.prepare` takes `{ id, resume?, request? }` and calls the module's
+`prepare` the same way. `request` is `{ part, note? }`: a part of at most
+20 characters and a note of at most 300 (the Refine keys). It stores the returned `data`, when there is any, as the
 default data of the module's first template, so the slip's preview shows
 it, and prints nothing. A `run` that prints the stored data then prints
 what the preview showed. The answer is `{ prepared, more, note? }`. While
-`more` is true, the Generate key shows the note and calls again with
-`resume`, sixteen calls at most, so each request makes one LLM call and
-stays inside the function limit.
+`more` is true, the key that started the work shows the note and calls
+again with `resume`, sixteen calls at most, so each request makes one LLM
+call and stays inside the function limit. The page runs one such piece of
+work for a slip at a time.
 
 `slips.choose` takes `{ id, choice }` and calls the module's `choose`. It
 stores the returned `data` the same way, so the preview shows that

@@ -351,6 +351,21 @@
     outline-offset: 6px;
   }
 
+  /* the foot of the Versions plate: a note for the slip, then the keys
+     that refine the version on show */
+  .sl-refine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 18px 28px;
+    margin-top: 22px;
+  }
+
+  .sl-refine > .pk-field {
+    flex: 1 1 320px;
+    max-width: 560px;
+  }
+
   /* a key well with its status line printed beside it */
   .sl-act {
     display: flex;

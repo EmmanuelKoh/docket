@@ -6,17 +6,27 @@
 // evaluates it inside the sandbox, ahead of the model's program, so the kit
 // and the program share one world that has no way out. It is written in
 // plain old JavaScript with no dependency on anything outside itself.
-// GUIDE is the same kit described for the model, line for line.
+// GUIDE is the same kit described for the model, line for line, for the
+// artwork's field. guide(h) is the same for a field h rows tall.
 //
 // A field is W by H dots, each black or white. Everything draws through
 // put(), which keeps to the field and to the mask, in the current ink.
+//
+// makeKit can give the program a taller sheet: `up` rows above the field.
+// The program still sees W and H of the field, and (0, 0) is still the
+// field's top left corner, so the rows above it have negative y. Whatever a
+// program draws up there, its field gets exactly the dots it gets on the
+// field alone: strokes, hatching and tone do the field first, as they
+// always did, and the rows above in a pass of their own that cannot write
+// into the field. The slip uses this for a head that is the piece running on above
+// its field (plugins/bookmark.js).
 
 export const KIT_NAMES = [
   'W', 'H', 'back', 'ink', 'dot', 'line', 'path', 'smooth', 'arc', 'fill', 'disc', 'rect',
   'mask', 'hatch', 'tone', 'get', 'rand', 'noise',
 ];
 
-export const GUIDE = `  W, H                      the field: 248 by 640 dots. (0, 0) is its top left corner.
+export const guide = h => `  W, H                      the field: 248 by ${h} dots. (0, 0) is its top left corner.
   back                      false while the front is drawn, true for the back
   ink(on)                   true: what follows draws black (the start).
                             false: what follows draws white, to cut into black.
@@ -49,26 +59,30 @@ export const GUIDE = `  W, H                      the field: 248 by 640 dots. (0
   noise(x, y, n)            smooth, -1 to 1, changes over about one unit. n
                             picks another field of noise (0 if left out).`;
 
+export const GUIDE = guide(640);
+
 export const KIT = `
-function makeKit(W, H, seed, back) {
-  var data = new Uint8Array(W * H);
+function makeKit(W, H, seed, back, up) {
+  var TOP = -(up | 0); // the first row of the sheet: 0, or above the field
+  var LIM = H; // put() writes the rows from TOP to here: 0 while the rows above the field are drawn alone
+  var data = new Uint8Array(W * (H - TOP));
   var on = 1;
   var clip = null;
   var s = (seed >>> 0) || 1;
 
   function rand() { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }
-  function put(x, y) { if (x >= 0 && y >= 0 && x < W && y < H && (!clip || clip[y * W + x])) data[y * W + x] = on; }
+  function put(x, y) { if (x >= 0 && y >= TOP && x < W && y < LIM && (!clip || clip[(y - TOP) * W + x])) data[(y - TOP) * W + x] = on; }
   function dot(x, y) { put(Math.round(x), Math.round(y)); }
-  function get(x, y) { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && data[y * W + x] === 1; }
+  function get(x, y) { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= TOP && x < W && y < H && data[(y - TOP) * W + x] === 1; }
   function ink(v) { on = v === false || v === 0 ? 0 : 1; }
 
   function rect(x, y, w, h) {
-    var x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y));
+    var x0 = Math.max(0, Math.round(x)), y0 = Math.max(TOP, Math.round(y));
     var x1 = Math.min(W, Math.round(x + w)), y1 = Math.min(H, Math.round(y + h));
     for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) put(xx, yy);
   }
   function disc(cx, cy, r) {
-    var y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r));
+    var y0 = Math.max(TOP, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r));
     var x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r));
     for (var yy = y0; yy <= y1; yy++) for (var xx = x0; xx <= x1; xx++) {
       if ((xx + 0.5 - cx) * (xx + 0.5 - cx) + (yy + 0.5 - cy) * (yy + 0.5 - cy) <= r * r) put(xx, yy);
@@ -84,12 +98,18 @@ function makeKit(W, H, seed, back) {
     }
     disc(x, y, w / 2);
   }
-  // A stroke from a to b whose width runs from w0 to w1. The part far
-  // outside the field is skipped, so a long line costs what shows of it.
+  // A stroke whose width runs from w0 to w1: the field first, then the
+  // rows above it.
   function stroke(x0, y0, x1, y1, w0, w1) {
+    part(x0, y0, x1, y1, w0, w1, 0, H);
+    if (TOP < 0) { LIM = 0; part(x0, y0, x1, y1, w0, w1, TOP, 0); LIM = H; }
+  }
+  // What shows of a stroke in the rows from a to b. The part far outside
+  // them is skipped, so a long line costs what shows of it.
+  function part(x0, y0, x1, y1, w0, w1, a, b) {
     if (!(isFinite(x0) && isFinite(y0) && isFinite(x1) && isFinite(y1))) return;
     var pad = Math.max(w0, w1, 1) + 1, t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
-    var edges = [[-dx, x0 + pad], [dx, W + pad - x0], [-dy, y0 + pad], [dy, H + pad - y0]];
+    var edges = [[-dx, x0 + pad], [dx, W + pad - x0], [-dy, y0 - a + pad], [dy, b + pad - y0]];
     for (var e = 0; e < 4; e++) {
       var p = edges[e][0], q = edges[e][1];
       if (p === 0) { if (q < 0) return; continue; }
@@ -142,10 +162,10 @@ function makeKit(W, H, seed, back) {
   }
   // Even-odd scan of a shape; each inside dot goes to hit(x, y).
   function scan(points, hit) {
-    var n = points ? points.length : 0, minY = H, maxY = 0, k;
+    var n = points ? points.length : 0, minY = H, maxY = TOP, k;
     if (n < 3) return;
     for (k = 0; k < n; k++) { minY = Math.min(minY, points[k][1]); maxY = Math.max(maxY, points[k][1]); }
-    for (var yy = Math.max(0, Math.floor(minY)); yy <= Math.min(H - 1, Math.ceil(maxY)); yy++) {
+    for (var yy = Math.max(TOP, Math.floor(minY)); yy <= Math.min(H - 1, Math.ceil(maxY)); yy++) {
       var xs = [], cy = yy + 0.5;
       for (k = 0; k < n; k++) {
         var a = points[k], b = points[(k + 1) % n];
@@ -161,11 +181,11 @@ function makeKit(W, H, seed, back) {
   function fill(points) { scan(points, put); }
   function mask(shape, outside) {
     if (shape === undefined || shape === null) { clip = null; return; }
-    var m = new Uint8Array(W * H);
+    var m = new Uint8Array(W * (H - TOP));
     if (typeof shape === 'function') {
-      for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < W; xx++) if (shape(xx + 0.5, yy + 0.5)) m[yy * W + xx] = 1;
+      for (var yy = TOP; yy < H; yy++) for (var xx = 0; xx < W; xx++) if (shape(xx + 0.5, yy + 0.5)) m[(yy - TOP) * W + xx] = 1;
     } else {
-      scan(shape, function (x, y) { m[y * W + x] = 1; });
+      scan(shape, function (x, y) { m[(y - TOP) * W + x] = 1; });
     }
     if (outside) for (var i = 0; i < m.length; i++) m[i] = 1 - m[i];
     clip = m;
@@ -173,11 +193,15 @@ function makeKit(W, H, seed, back) {
   function hatch(spacing, angle, w) {
     spacing = Math.max(2, Number(spacing) || 6);
     angle = Number(angle) || 0;
-    var dx = Math.cos(angle), dy = Math.sin(angle), reach = Math.hypot(W, H), v = widthAt(w, 0);
-    for (var k = -Math.ceil(reach / spacing); k <= Math.ceil(reach / spacing); k++) {
-      var px = W / 2 - dy * k * spacing, py = H / 2 + dx * k * spacing;
-      stroke(px - dx * reach, py - dy * reach, px + dx * reach, py + dy * reach, v, v);
-    }
+    var dx = Math.cos(angle), dy = Math.sin(angle), v = widthAt(w, 0);
+    var lines = function (reach, a, b) {
+      for (var k = -Math.ceil(reach / spacing); k <= Math.ceil(reach / spacing); k++) {
+        var px = W / 2 - dy * k * spacing, py = H / 2 + dx * k * spacing;
+        part(px - dx * reach, py - dy * reach, px + dx * reach, py + dy * reach, v, v, a, b);
+      }
+    };
+    lines(Math.hypot(W, H), 0, H);
+    if (TOP < 0) { LIM = 0; lines(Math.hypot(W, H - 2 * TOP), TOP, 0); LIM = H; }
   }
   function hash(ix, iy, iz) {
     var h = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(seed | 0, 1274126177) ^ Math.imul(iz | 0, 1911520717);
@@ -193,28 +217,35 @@ function makeKit(W, H, seed, back) {
     return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
   }
   // Error diffusion over cells of grain dots, so a tone becomes a texture
-  // of scattered dots and not a regular screen.
+  // of scattered dots and not a regular screen. The field is done first,
+  // from its own start, so rows above it never change what it gets.
   function tone(f, grain) {
     grain = Math.max(1, Math.round(grain === undefined ? 2 : Number(grain) || 2));
     var fn = typeof f === 'function' ? f : function () { return f; };
-    var cw = Math.ceil(W / grain), ch = Math.ceil(H / grain), err = new Float32Array((cw + 2) * 2), cur = 0;
-    for (var cy = 0; cy < ch; cy++) {
-      var dir = cy % 2 ? -1 : 1, nxt = 1 - cur;
-      for (var q = 0; q < cw + 2; q++) err[nxt * (cw + 2) + q] = 0;
-      for (var m = 0; m < cw; m++) {
-        var cx = dir > 0 ? m : cw - 1 - m;
-        var v = Math.min(1, Math.max(0, Number(fn((cx + 0.5) * grain, (cy + 0.5) * grain)) || 0)) + err[cur * (cw + 2) + cx + 1];
-        var out = v >= 0.5 ? 1 : 0, e = v - out;
-        if (out) rect(cx * grain, cy * grain, grain, grain);
-        err[cur * (cw + 2) + cx + 1 + dir] += e * 7 / 16;
-        err[nxt * (cw + 2) + cx + 1 - dir] += e * 3 / 16;
-        err[nxt * (cw + 2) + cx + 1] += e * 5 / 16;
-        err[nxt * (cw + 2) + cx + 1 + dir] += e * 1 / 16;
+    var cw = Math.ceil(W / grain), ch = Math.ceil(H / grain), err = new Float32Array((cw + 2) * 2);
+    var rows = function (from, to) {
+      var cur = 0;
+      for (var q0 = 0; q0 < err.length; q0++) err[q0] = 0;
+      for (var cy = from; cy < to; cy++) {
+        var dir = cy % 2 ? -1 : 1, nxt = 1 - cur;
+        for (var q = 0; q < cw + 2; q++) err[nxt * (cw + 2) + q] = 0;
+        for (var m = 0; m < cw; m++) {
+          var cx = dir > 0 ? m : cw - 1 - m;
+          var v = Math.min(1, Math.max(0, Number(fn((cx + 0.5) * grain, (cy + 0.5) * grain)) || 0)) + err[cur * (cw + 2) + cx + 1];
+          var out = v >= 0.5 ? 1 : 0, e = v - out;
+          if (out) rect(cx * grain, cy * grain, grain, grain);
+          err[cur * (cw + 2) + cx + 1 + dir] += e * 7 / 16;
+          err[nxt * (cw + 2) + cx + 1 - dir] += e * 3 / 16;
+          err[nxt * (cw + 2) + cx + 1] += e * 5 / 16;
+          err[nxt * (cw + 2) + cx + 1 + dir] += e * 1 / 16;
+        }
+        cur = nxt;
       }
-      cur = nxt;
-    }
+    };
+    rows(0, ch);
+    if (TOP < 0) { LIM = 0; rows(Math.floor(TOP / grain), 0); LIM = H; }
   }
-  // The field as text, four dots to a character, for the host to read.
+  // The sheet as text, four dots to a character, for the host to read.
   function pack() {
     var hex = '0123456789abcdef', out = [];
     for (var i = 0; i < data.length; i += 4) out.push(hex[(data[i] << 3) | (data[i + 1] << 2) | (data[i + 2] << 1) | data[i + 3]]);
