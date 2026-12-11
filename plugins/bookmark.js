@@ -23,9 +23,14 @@
 //           a finished program
 //   pick    the art director sees only the book's title and the three
 //           pictures, chooses one, and says what is weak in it
-//   revise  the designer answers that with a new program
+//   revise  the designer answers that with a new program. This always
+//           happens once: a first proposal is not printed unrevised,
+//           whatever the art director thought of it.
 //   judge   the art director sees the piece and its revision and chooses;
 //           if it is still not good, revise and judge once more
+// A revision whose program does not run goes back to the designer once,
+// with the fault, before the round is given up. What could not be drawn
+// or made is said on the slip's page, not only in the log.
 // The art director never reads the designer's notes, so a piece cannot
 // pass on its explanation. Its last verdict goes on the status line: when
 // it has doubts, the owner knows to generate again. Every direction and
@@ -37,7 +42,8 @@
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
 // page call again). Drawing is cheap and is fitted in around the call. A
-// Generate is three to six calls.
+// Generate is four to six calls, and up to eight when a revision has to
+// be mended.
 //
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
@@ -54,7 +60,7 @@
 //                such model, no access, no quota left) is passed over for
 //                the next, and the account's default model comes last. A
 //                free key has no quota for the Pro model and a small daily
-//                one for Flash, so a Generate is at most six calls.
+//                one for Flash, so a Generate is at most eight calls.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
@@ -190,7 +196,7 @@ const Directions = z.object({
 const Program = z.object({ program: z.string().describe(PROGRAM) });
 const Verdict = z.object({
   choice: z.number().describe('The number of the picture you choose.'),
-  good: z.boolean().describe('True only if you would print it as it is and a reader would keep it.'),
+  good: z.boolean().describe('True only if you would print it as it is and a reader would keep it. A first proposal is seldom that good.'),
   weak: z.string().describe('What is weak in the one you chose, plainly, in one or two sentences.'),
   change: z.string().describe('The one change that would do most to lift it.'),
 });
@@ -327,6 +333,12 @@ async function ask(job, req) {
 }
 
 const byId = (cur, id) => cur.pieces.find(p => p.id === id);
+const labelOf = id => `${id.startsWith('r') ? 'Revision' : 'Direction'} ${id.slice(1)}`;
+// Something that was asked for and is not among the versions, in a sentence
+// for the owner: the slip's page shows these.
+const lose = (cur, sentence) => {
+  cur.lost = [...(cur.lost ?? []), sentence.slice(0, 240)].slice(-6);
+};
 
 // The back of a piece. A program that never reads `back` draws one face,
 // and so does one whose back fails or cannot print: its back is the front
@@ -397,6 +409,7 @@ async function think(job) {
     if (cur.pieces.some(waiting)) return; // the next request goes on drawing
     const shown = cur.pieces.filter(drawn);
     if (!shown.length) throw new Error(`No direction could be drawn. ${cur.pieces[0]?.failed ?? ''} Generate again.`);
+    for (const p of cur.pieces) if (p.failed) lose(cur, `${labelOf(p.id)} did not draw: ${p.failed}`);
     const reply = await ask(job, {
       schema: Verdict,
       images: shown.map(picture),
@@ -411,7 +424,7 @@ async function think(job) {
     cur.best = best.id;
     cur.picked = best.id;
     cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
-    cur.stage = cur.verdict.good ? 'back' : 'revise';
+    cur.stage = 'revise'; // also when it was called good: nothing prints unrevised
     return;
   }
 
@@ -428,7 +441,9 @@ async function think(job) {
         'The picture is what it draws: the front, at two pixels to a dot.',
         cannotPrint(best),
         `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
-        'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
+        cur.repair
+          ? `You answered with the revision below, and it could not be used: ${cur.repair.failed}\n\n${cur.repair.program}\n\nMend it, or revise the piece another way. Return the whole program.`
+          : 'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
       ].filter(Boolean).join('\n\n'),
     });
     cur.rival = `r${cur.rounds + 1}`;
@@ -441,9 +456,25 @@ async function think(job) {
     const best = byId(cur, cur.best);
     const rival = byId(cur, cur.rival);
     if (waiting(rival)) return;
-    // A revision that did not draw, or that prints worse, loses unseen.
+    // A revision that cannot stand beside the piece: it did not draw, it
+    // prints worse, or it changed nothing.
+    const fault = !drawn(rival)
+      ? rival.failed
+      : rival.problems.length > best.problems.length
+        ? `It prints worse than the piece it revises: ${rival.problems.join(' ')}`
+        : rival.program === best.program
+          ? 'It is the same program as before.'
+          : '';
+    if (fault && !cur.repair) { // back to the designer once, with the fault
+      cur.repair = { program: rival.program, failed: fault };
+      cur.pieces = cur.pieces.filter(p => p !== rival);
+      delete cur.rival;
+      cur.stage = 'revise';
+      return;
+    }
     let kept = best;
-    if (drawn(rival) && rival.problems.length <= best.problems.length && rival.program !== best.program) {
+    if (fault) lose(cur, `${labelOf(rival.id)} could not be used: ${fault}`);
+    else {
       const reply = await ask(job, {
         schema: Verdict,
         images: [picture(best), picture(rival)],
@@ -461,6 +492,7 @@ async function think(job) {
     cur.rounds += 1;
     cur.best = kept.id;
     delete cur.rival;
+    delete cur.repair;
     cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'back' : 'revise';
   }
 }
@@ -473,8 +505,9 @@ function noteOf(cur) {
   if (cur.stage === 'judge') return 'Revised. Judging the revision.';
   if (cur.stage === 'back') return 'Finishing.';
   const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
-  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}`;
-  return by ? `Ready. See the preview.${by}` : undefined;
+  const lost = cur.lost?.length ? ` ${cur.lost.join(' ')}` : '';
+  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}${lost}`;
+  return by || lost ? `Ready. See the preview.${by}${lost}` : undefined;
 }
 
 // Generate, one stage a request. state.current is the work in hand, and
@@ -537,7 +570,9 @@ export async function prepare({ config, state, ctx, resume }) {
         cur.slow = true;
       } else if (kept && ['revise', 'judge'].includes(cur.stage)) {
         ctx.log(`! ${cur.stage} failed: ${err.message}; keeping ${kept.word}`);
+        lose(cur, `The ${cur.stage === 'revise' ? 'revision' : 'judging of the revision'} did not run: ${err.message}`);
         delete cur.rival;
+        delete cur.repair;
         cur.stage = 'back';
       } else throw err;
     }
@@ -569,6 +604,7 @@ export async function prepare({ config, state, ctx, resume }) {
       picked: cur.picked,
       shown: `${cur.run}.${cur.best}`,
       past: cur.past ?? [],
+      ...(cur.lost?.length ? { lost: cur.lost } : {}),
     };
   }
   return {
@@ -590,7 +626,8 @@ const runsOf = cur => [
 // direction and revision that drew, as a picture, with the one the art
 // director chose first, the one it kept, and the one on show. When
 // earlier runs are kept too, each version names its run as its group.
-// `note` is the art director's last objection when it was not satisfied.
+// `note` is the art director's last objection when it was not satisfied,
+// and what could not be drawn or made in the latest run.
 export function choices({ state }) {
   const cur = state?.current;
   if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
@@ -603,14 +640,15 @@ export function choices({ state }) {
   const runs = runsOf(cur).filter(r => r.pieces.some(drawn));
   const items = runs.flatMap(r => r.pieces.filter(drawn).map(p => ({
     id: `${r.run}.${p.id}`,
-    label: `${p.id.startsWith('r') ? 'Revision' : 'Direction'} ${p.id.slice(1)}`,
+    label: labelOf(p.id),
     status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
     image: toPng(unpack(p.bits)),
     shown: `${r.run}.${p.id}` === shown,
     ...(runs.length > 1 ? { group: `Generate ${r.run}` } : {}),
   })));
-  const doubts = done && cur.verdict && !cur.verdict.good ? cur.verdict.weak : '';
-  return { items, ...(doubts ? { note: `The art director's doubts: ${doubts}` } : {}) };
+  const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak ? `The art director's doubts: ${cur.verdict.weak}` : '';
+  const note = [doubts, ...(cur.lost ?? [])].filter(Boolean).join(' ');
+  return { items, ...(note ? { note } : {}) };
 }
 
 // Put another version on show (slips.choose): it becomes the template's

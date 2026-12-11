@@ -674,16 +674,29 @@ describe('the bookmark module', () => {
     ).rejects.toThrow('Wait until Generate is ready.');
   });
 
-  it('stops at the pick when the art director calls it good', async () => {
-    llm({ verdicts: [verdict(3, true)] });
+  it('revises once even when the art director calls the first pick good', async () => {
+    llm({
+      verdicts: [verdict(3, true), verdict(1, true, 'Nothing.')],
+      revisions: [LINES],
+    });
     const steps = await generate();
-    expect(steps).toHaveLength(2);
-    expect(steps[1]).toMatchObject({ more: false, data: { concept: 'SNOW' } });
-    expect(steps[1].note).toBeUndefined();
+    expect(steps.map((s) => s.note)).toEqual([
+      'Drew 3 directions. Choosing one.',
+      'Chose SNOW. Revising it.',
+      'Revised. Judging the revision.',
+      undefined,
+    ]);
+    expect(generateObject).toHaveBeenCalledTimes(4); // the least a Generate makes
+    // the art director kept the first pick over its revision
+    expect(steps.at(-1)).toMatchObject({
+      more: false,
+      data: { concept: 'SNOW' },
+    });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(DOTS);
     // a program that draws one face: the back is the front turned
     const dots = await draw(DOTS);
-    expect(steps[1].data?.back_art).toBe(toPng(turned(dots)));
-    expect(steps[1].data?.front_art).toBe(toPng(turned(dots)));
+    expect(steps.at(-1)?.data?.back_art).toBe(toPng(turned(dots)));
+    expect(steps.at(-1)?.data?.front_art).toBe(toPng(turned(dots)));
   });
 
   it('revises twice at most and says so when the art director still has doubts', async () => {
@@ -714,7 +727,7 @@ describe('the bookmark module', () => {
     );
   });
 
-  it('keeps the earlier piece when the art director prefers it, or the revision does not draw', async () => {
+  it('keeps the earlier piece when the art director prefers the first of the two', async () => {
     llm({
       verdicts: [
         verdict(1, false),
@@ -722,28 +735,81 @@ describe('the bookmark module', () => {
       ],
       revisions: [MASS],
     });
-    let steps = await generate();
+    const steps = await generate();
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
     expect(steps.at(-1)?.note).toBe(
       'Ready, with doubts: The revision lost its nerve.',
     );
     expect(calls('revise')).toHaveLength(1); // no second revision
+  });
 
+  it('sends a revision that does not run back to the designer once, with the fault', async () => {
+    // mended at the second try: it is judged like any revision
+    llm({
+      verdicts: [verdict(1, false, 'Flat.'), verdict(2, true)],
+      revisions: [BROKEN, MASS],
+    });
+    let steps = await generate();
+    expect(steps.map((s) => s.note)).toEqual([
+      'Drew 3 directions. Choosing one.',
+      'Chose MEMORY. Revising it.',
+      'Revised. Judging the revision.',
+      'Chose MEMORY. Revising it.',
+      'Revised. Judging the revision.',
+      undefined,
+    ]);
+    const [, mend] = calls('revise');
+    expect(mend.prompt).toContain(
+      `it could not be used: The program failed: SyntaxError: expecting ',' (line 1).\n\n${BROKEN}\n\nMend it`,
+    );
+    expect(mend.prompt).toContain('What is weak: Flat.');
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(MASS);
+    expect(steps.at(-1)?.state.current).toMatchObject({ best: 'r1' });
+    expect(steps.at(-1)?.state.current.lost).toBeUndefined();
+    expect(
+      choices({ state: steps.at(-1)?.state }).items.map((v) => v.id),
+    ).toEqual(['1.d1', '1.d2', '1.d3', '1.r1']);
+
+    // broken twice: the round is given up, and the page says why
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, false, 'Flat.')], revisions: [BROKEN] });
+    llm({
+      verdicts: [verdict(1, false, 'Flat.')],
+      revisions: [BROKEN, BROKEN],
+    });
     steps = await generate();
+    expect(calls('revise')).toHaveLength(2);
     expect(calls('verdict')).toHaveLength(1); // nothing to judge
+    const fault =
+      "Revision 1 could not be used: The program failed: SyntaxError: expecting ',' (line 1).";
     expect(steps.at(-1)).toMatchObject({
       more: false,
-      note: 'Ready, with doubts: Flat.',
+      note: `Ready, with doubts: Flat. ${fault}`,
     });
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
+    expect(choices({ state: steps.at(-1)?.state }).note).toBe(
+      `The art director's doubts: Flat. ${fault}`,
+    );
+
+    // a revision that prints worse, then one that changes nothing
+    generateObject.mockReset();
+    llm({
+      verdicts: [verdict(1, false, 'Flat.')],
+      revisions: ['rect(0, 0, W, 450);', LINES],
+    });
+    steps = await generate();
+    expect(calls('revise')[1].prompt).toContain(
+      'it could not be used: It prints worse than the piece it revises: 70% of the field is black.',
+    );
+    expect(steps.at(-1)?.note).toBe(
+      'Ready, with doubts: Flat. Revision 1 could not be used: It is the same program as before.',
+    );
   });
 
   it('leaves out a direction that does not draw, and fails when none does', async () => {
     const [first, second, third] = DIRECTIONS;
     llm({
-      verdicts: [verdict(2, true)],
+      verdicts: [verdict(2, true), verdict(1, true)],
+      revisions: [LINES],
       directions: [
         { ...first, program: BROKEN },
         { ...second, program: BLANK },
@@ -757,6 +823,13 @@ describe('the bookmark module', () => {
     expect(pick.prompt).toContain('One picture follows: proposal 1');
     // the art director's 2 is out of range: the one picture there is wins
     expect(steps.at(-1)?.data).toMatchObject({ concept: 'SNOW' });
+    // what did not draw is said on the page, not only in the log
+    expect(steps.at(-1)?.note).toBe(
+      "Ready. See the preview. Direction 1 did not draw: The program failed: SyntaxError: expecting ',' (line 1). Direction 2 did not draw: Almost nothing is drawn.",
+    );
+    expect(choices({ state: steps.at(-1)?.state }).note).toContain(
+      'Direction 2 did not draw: Almost nothing is drawn.',
+    );
 
     generateObject.mockReset();
     llm({
@@ -818,7 +891,7 @@ describe('the bookmark module', () => {
     ).rejects.toThrow('Gemini timed out');
 
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
     const again = await prepare({
       config,
       state: slow.state,
@@ -826,18 +899,20 @@ describe('the bookmark module', () => {
       resume: true,
     });
     expect(again.note).toBe('Drew 3 directions. Choosing one.');
-    const done = await prepare({
-      config,
-      state: again.state,
-      ctx,
-      resume: true,
-    });
-    expect(done.more).toBe(false);
-    expect(calls().map((req) => req.thinking)).toEqual(['low', 'low']);
+    let last = again;
+    while (last.more) {
+      last = await prepare({ config, state: last.state, ctx, resume: true });
+    }
+    expect(calls().map((req) => req.thinking)).toEqual([
+      'low',
+      'low',
+      'low',
+      'low',
+    ]);
   });
 
   it('passes over a model the key cannot use, for the rest of the Generate, and says who answered', async () => {
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
     const answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
       if (req.model === 'gemini-strong')
@@ -848,6 +923,8 @@ describe('the bookmark module', () => {
     // refused once, then not asked again
     expect(calls().map((r) => r.model)).toEqual([
       'gemini-strong',
+      'gemini-quick',
+      'gemini-quick',
       'gemini-quick',
       'gemini-quick',
     ]);
@@ -899,13 +976,13 @@ describe('the bookmark module', () => {
     const steps = await generate();
     expect(steps.at(-1)).toMatchObject({
       more: false,
-      note: 'Ready, with doubts: Timid.',
+      note: 'Ready, with doubts: Timid. The revision did not run: Gemini 500: oops',
     });
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(MASS);
   });
 
   it('a new Generate for the same book asks for other directions, under the same number', async () => {
-    llm({ verdicts: [verdict(2, true)] });
+    llm({ verdicts: [verdict(2, true), verdict(1, true)], revisions: [LINES] });
     const done = (await generate()).at(-1);
     generateObject.mockClear();
 
@@ -1008,10 +1085,10 @@ describe('the bookmark module', () => {
     };
 
     // one Generate: one set, with no name
-    llm({ verdicts: [verdict(2, true)] });
+    llm({ verdicts: [verdict(2, true), verdict(1, true)], revisions: [BOTH] });
     const first = (await generate()).at(-1);
     expect(sets(choices({ state: first?.state }).items)).toEqual({
-      '': ['1.d1', '1.d2 Kept shown', '1.d3'],
+      '': ['1.d1', '1.d2 Kept shown', '1.d3', '1.r1'],
     });
 
     // a second for the same book: both sets, the newest first
@@ -1021,7 +1098,7 @@ describe('the bookmark module', () => {
     expect(second?.state.current).toMatchObject({ run: 2, number: 1 });
     expect(sets(choices({ state: second?.state }).items)).toEqual({
       'Generate 2': ['2.d1', '2.d2', '2.d3 Chosen', '2.r1 Kept shown'],
-      'Generate 1': ['1.d1', '1.d2 Kept', '1.d3'],
+      'Generate 1': ['1.d1', '1.d2 Kept', '1.d3', '1.r1'],
     });
 
     // a version of the first set goes on show, and prints as it was
@@ -1040,6 +1117,7 @@ describe('the bookmark module', () => {
       '1.d1 shown',
       '1.d2 Kept',
       '1.d3',
+      '1.r1',
     ]);
     await expect(
       choose({ state: shown.state, ctx, choice: '3.d1' }),
@@ -1047,7 +1125,7 @@ describe('the bookmark module', () => {
 
     // while the third works, the earlier sets stay; its own has no Kept yet
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const working = await prepare({
       // the same book with another direction is still the same book
       config: { ...config, direction: 'more water' },
@@ -1077,7 +1155,7 @@ describe('the bookmark module', () => {
       resume: true,
     });
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const fourth = (await generate(third.state)).at(-1);
     expect(Object.keys(sets(choices({ state: fourth?.state }).items))).toEqual([
       'Generate 4',
@@ -1087,18 +1165,18 @@ describe('the bookmark module', () => {
 
     // another book starts again
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const other = (
       await generate(fourth?.state, { ...config, title: 'Dune' })
     ).at(-1);
     expect(other?.state.current).toMatchObject({ run: 1, number: 2, past: [] });
     expect(sets(choices({ state: other?.state }).items)).toEqual({
-      '': ['1.d1 Kept shown', '1.d2', '1.d3'],
+      '': ['1.d1 Kept shown', '1.d2', '1.d3', '1.r1'],
     });
   });
 
   it('takes versions saved before runs were numbered as the first run', async () => {
-    llm({ verdicts: [verdict(2, true)] });
+    llm({ verdicts: [verdict(2, true), verdict(1, true)], revisions: [BOTH] });
     const now = (await generate()).at(-1)?.state.current as Record<
       string,
       unknown
@@ -1108,18 +1186,20 @@ describe('the bookmark module', () => {
     const state = { count: 1, current: { ...old, shown: 'd3' } };
     expect(
       choices({ state }).items.map((v) => `${v.id}${v.shown ? ' shown' : ''}`),
-    ).toEqual(['1.d1', '1.d2', '1.d3 shown']);
+    ).toEqual(['1.d1', '1.d2', '1.d3 shown', '1.r1']);
     const shown = await choose({ state, ctx, choice: '1.d1' });
     expect(shown.state.current.shown).toBe('1.d1');
 
     generateObject.mockReset();
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const next = (await generate(state)).at(-1);
     expect(next?.state.current).toMatchObject({ run: 2, number: 1 });
     expect(choices({ state: next?.state }).items.map((v) => v.group)).toEqual([
       'Generate 2',
       'Generate 2',
       'Generate 2',
+      'Generate 2',
+      'Generate 1',
       'Generate 1',
       'Generate 1',
       'Generate 1',
@@ -1134,7 +1214,7 @@ describe('the bookmark module', () => {
   });
 
   it('run prints the stored sample, with no LLM call', async () => {
-    llm({ verdicts: [verdict(1, true)] });
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const done = (await generate()).at(-1);
     generateObject.mockClear();
 
@@ -1309,15 +1389,21 @@ describe('slips.prepare and slips.run', () => {
     const [job] = (await jobsList(a.caller)) as { id: string }[];
     expect(job).toMatchObject({ name: 'Bookmark: Dune' });
     answer(verdict(2, true));
-    expect(await pick).toEqual({ prepared: 'bookmark', more: false });
+    expect(await pick).toEqual({
+      prepared: 'bookmark',
+      more: true,
+      note: 'Chose LOSS. Revising it.',
+    });
 
     // the step that finished after the print stands, and so does the print
     const record = await getPlugin(a.id, 'bookmark');
-    expect(record.state.current).toMatchObject({ stage: 'done', best: 'd2' });
+    expect(record.state.current).toMatchObject({ stage: 'revise', best: 'd2' });
     expect(record.lastRunAt).toEqual(expect.any(String));
-    expect((await stored(a.caller))?.data).not.toMatchObject({
-      front_art: toPng(turned(lines)),
+    // the preview has moved on to the art director's pick
+    expect((await stored(a.caller))?.data).toMatchObject({
+      front_art: toPng(turned(await draw(MASS))),
     });
+    expect(lines.length).toBe(ART_W * ART_H);
   });
 
   it('a step with nothing to show leaves the stored sample as it was', async () => {
