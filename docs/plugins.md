@@ -197,12 +197,16 @@ programs that draw the artwork. As the art director, it sees only the
 title of the book and the pictures.
 
 1. The designer makes three directions that are different in kind. Each
-   direction is a program.
+   direction starts from one particular thing in the book: a scene, an
+   object, a place, an act, a number or a sentence. The designer names
+   that source. Each direction is a program.
 2. The plugin runs the programs and draws the three pictures.
 3. The art director says what is weak in each picture and chooses one.
 4. The designer changes the program to answer the art director. This step
    always occurs, also when the art director is satisfied with the first
-   picture.
+   picture. If the art director refused the idea and not the drawing, the
+   designer can replace the idea. The new idea has its own source and its
+   own word.
 5. The art director compares the two pictures and chooses one.
 6. If the art director is not satisfied, steps 4 and 5 occur one more time.
 7. The designer makes the head for the picture that the art director
@@ -220,7 +224,8 @@ the status line and the Versions plate tell you the cause. A piece that
 has no head prints with a rule in its place.
 
 The art director does not read the notes of the designer. Thus a piece
-cannot pass because of its explanation. If the art director is not
+cannot pass because of its explanation. The art director gets only the
+word of each piece, because the word is printed on the bookmark. If the art director is not
 satisfied at the end, the status line gives its last objection. Select
 Generate again for a different piece, or refine this one.
 
@@ -289,17 +294,23 @@ book starts a new list.
 - Runs on: a head that is the artwork running on above the title.
 
 Each artwork has its word below its name. Below the pictures of a set,
-the plate lists what the art director said about each artwork. Thus you
-can see why the art director chose one, kept one or did not use one. A
-refinement and a head have no such sentence, because the art director
-did not see them.
+the plate lists two sentences for each artwork:
+
+- From the book: the thing in the book that the artwork starts from. The
+  designer wrote this sentence.
+- Art director: what the art director said about the artwork.
+
+Thus you can see how an artwork is related to the book, and why the art
+director chose it, kept it or did not use it. A refinement has no
+sentence from the art director, because the art director did not see it.
+A head has no sentences.
 
 Select a version to show it. The heads are a set of their own: you
 select the artwork and the head separately, and each one stays when you
 change the other. The first of the heads is No head. Select it to print
 the rule in place of a head.
 
-![The Versions plate after one Generate and one refinement: a row of six small pieces of paper, each with its name, its word and a state such as Chosen, Kept or Shown under it, then one sentence from the art director for each of the five artworks it saw, a set named Heads with a bare strip named No head and one head, a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)
+![The Versions plate after one Generate: a row of five small pieces of paper, each with its name, its word and a state such as Chosen, Kept or Shown under it, then for each artwork a sentence that starts with From the book and a sentence that starts with Art director, a set named Heads with a bare strip named No head and one head, a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)
 
 The picture is from a test in which a script answered in place of Gemini,
 with trial programs, a head that was made by hand and sentences that were
@@ -444,7 +455,7 @@ export const configLabels = { someKey: 'label' };
 // was prepared: part is an id from choices().refine, note is the owner's words.
 // Optional with prepare: export function choices({ state }) returns { items, refine?, note? }:
 // the versions of what it prepared ({ id, label, status, image, shown, group?, height?,
-// caption?, remark? }: caption is a word or two under the name, remark a sentence about it)
+// caption?, remarks? }: caption is a word or two under the name, remarks are sentences about it)
 // and the parts it can refine now ({ id, label }, one key each), and
 // export async function choose({ config, state, ctx, choice }) returns { state, data }
 // for the version to show.

@@ -614,8 +614,8 @@ describe('the bookmark module', () => {
     });
     expect(steps[0].data?.front_art).toBe(toPng(turned(lines)));
 
-    // pick: the art director gets the three pictures and the book, and
-    // none of the designer's words
+    // pick: the art director gets the three pictures, the book and the
+    // word printed with each, and no other word of the designer's
     const [pick, judge] = calls('verdict');
     const mass = await draw(MASS);
     expect(pick.images).toEqual(
@@ -626,7 +626,10 @@ describe('the bookmark module', () => {
     );
     expect(pick.prompt).toMatch(/^You are the art director/);
     expect(pick.prompt).toContain('"Norwegian Wood" by Haruki Murakami');
-    expect(pick.prompt).not.toMatch(/MEMORY|LOSS|SNOW|drift|hole cut|thickens/);
+    expect(pick.prompt).toContain(
+      'The word printed with each, in order: MEMORY, LOSS, SNOW. The word is on the back of the bookmark.',
+    );
+    expect(pick.prompt).not.toMatch(/drift|hole cut|thickens/);
     expect(pick.prompt).not.toContain('THE MEDIUM');
     expect(steps[1].data).toMatchObject({ concept: 'LOSS' });
     expect(steps[1].data?.front_art).toBe(toPng(turned(mass)));
@@ -785,12 +788,14 @@ describe('the bookmark module', () => {
     // the first pick, and the revision it kept over the later one
     expect(listed.note).toBeUndefined();
     expect(
-      listed.items.slice(0, 5).map((v) => [v.caption, v.remark ?? '']),
+      listed.items
+        .slice(0, 5)
+        .map((v) => [v.caption, (v.remarks ?? []).join(' ')]),
     ).toEqual([
       ['MEMORY', ''],
-      ['LOSS', 'It is polite.'],
+      ['LOSS', 'Art director: It is polite.'],
       ['SNOW', ''],
-      ['LOSS', 'Worse.'],
+      ['LOSS', 'Art director: Worse.'],
       ['LOSS', ''],
     ]);
     expect(listed.items.at(-1)?.caption).toBeUndefined(); // a head has no word
@@ -858,8 +863,14 @@ describe('the bookmark module', () => {
     ).rejects.toThrow('Wait until Generate is ready.');
   });
 
-  it('keeps what the art director said of each artwork, and a version from before that keeps the old note', async () => {
+  it('keeps what each artwork starts from in the book and what the art director said of it', async () => {
+    const sourced = [
+      { ...DIRECTIONS[0], source: '  Toru hears the song on the plane.  ' },
+      { ...DIRECTIONS[1], source: 'The well in the meadow.' },
+      { ...DIRECTIONS[2], source: 'x'.repeat(400) },
+    ];
     llm({
+      directions: sourced,
       verdicts: [
         verdict(2, false, 'It is a diagram.', [
           'Lines with no reason.',
@@ -876,39 +887,85 @@ describe('the bookmark module', () => {
     });
     const done = (await generate()).at(-1);
 
+    // the designer must name a source for each direction: the rule is in
+    // its brief, and the field comes first in its answer
+    const [write] = calls('write');
+    expect(write.prompt).toContain(
+      'Start each direction from one particular thing in this book',
+    );
+    expect(BRIEF).toContain('has no source.');
+    expect(HEAD_BRIEF).not.toContain('Start each direction');
+    const directions = write.schema.shape.directions as z.ZodArray<z.ZodObject>;
+    expect(Object.keys(directions.element.shape)).toEqual([
+      'source',
+      'word',
+      'idea',
+      'program',
+    ]);
+
     // the art director is asked for a sentence on each picture, in the
-    // schema and in words
+    // schema and in words, and is told the word printed with each
     const [pick, judge] = calls('verdict');
     expect(Object.keys(pick.schema.shape)[0]).toBe('reviews');
     expect(pick.prompt).toContain(
+      'You are told the one\nword that is printed with each piece, because the reader has it too.',
+    );
+    expect(pick.prompt).toContain(
       'Say in a sentence what is weak in each. Then choose the strongest.',
+    );
+    expect(pick.prompt).not.toMatch(/Toru|well in the meadow/); // not the source
+    expect(judge.prompt).toContain(
+      'The word printed with picture 1 is LOSS. Picture 2 keeps it.',
     );
     expect(judge.prompt).toContain(
       'Say in a sentence what is weak in each. Then choose the one to print.',
     );
 
-    // each artwork keeps the latest remark on it. Of the one chosen, that
-    // is what was called weak: the status line and the tile say the same
+    // the designer of the revision and of the head are told the source
+    expect(calls('revise')[0].prompt).toContain(
+      'It starts from this in the book: The well in the meadow.',
+    );
+    expect(calls('head')[0].prompt).toContain(
+      '(A mass with a hole cut in it.). It starts from this in the book: The well in the meadow. The first picture is the piece',
+    );
+
+    // each artwork lists its source and the latest remark on it. Of the
+    // one chosen, the remark is what was called weak: the status line and
+    // the plate say the same. A revision keeps the source of its piece.
     const said = Object.fromEntries(
       choices({ state: done?.state })
         .items.filter((v) => v.caption)
-        .map((v) => [v.id, v.remark]),
+        .map((v) => [v.id, v.remarks]),
     );
     expect(said).toEqual({
-      '1.d1': 'Lines with no reason.',
-      '1.d2': 'The blot again.', // seen again beside its revision
-      '1.d3': 'Static.',
-      '1.r1': 'It could serve any book.', // kept at the end
-      '1.r2': 'x'.repeat(300),
+      '1.d1': [
+        'From the book: Toru hears the song on the plane.',
+        'Art director: Lines with no reason.',
+      ],
+      '1.d2': [
+        'From the book: The well in the meadow.',
+        'Art director: The blot again.', // seen again beside its revision
+      ],
+      '1.d3': [`From the book: ${'x'.repeat(300)}`, 'Art director: Static.'],
+      '1.r1': [
+        'From the book: The well in the meadow.',
+        'Art director: It could serve any book.', // kept at the end
+      ],
+      '1.r2': [
+        'From the book: The well in the meadow.',
+        `Art director: ${'x'.repeat(300)}`,
+      ],
     });
     expect(done?.note).toBe('Ready, with doubts: It could serve any book.');
     expect(choices({ state: done?.state }).note).toBeUndefined();
     expect(done?.state.current.pieces[3]).toMatchObject({
       id: 'r1',
+      source: 'The well in the meadow.',
       review: 'It could serve any book.',
     });
 
-    // a refinement was shown to no one: it has its word and no remark
+    // a refinement was shown to no one: it has its word and its source,
+    // and no remark of the art director's
     generateObject.mockReset();
     llm({ revisions: [LINES] });
     const refined = await prepare({
@@ -919,26 +976,130 @@ describe('the bookmark module', () => {
     });
     expect(
       choices({ state: refined.state }).items.find((v) => v.id === '1.u1'),
-    ).toMatchObject({ caption: 'LOSS', label: 'Refinement 1' });
-    expect(
-      choices({ state: refined.state }).items.find((v) => v.id === '1.u1')
-        ?.remark,
-    ).toBeUndefined();
+    ).toMatchObject({
+      caption: 'LOSS',
+      label: 'Refinement 1',
+      remarks: ['From the book: The well in the meadow.'],
+    });
 
-    // a piece from before remarks were kept: the doubts are a note, as
-    // they were
+    // a piece from before sources and remarks were kept: the doubts are a
+    // note, as they were, and nothing is listed
     const cur = done?.state.current as { pieces: Record<string, unknown>[] };
     const old = {
       ...done?.state,
       current: {
         ...cur,
-        pieces: cur.pieces.map(({ review: _review, ...piece }) => piece),
+        pieces: cur.pieces.map(
+          ({ review: _review, source: _source, ...piece }) => piece,
+        ),
       },
     };
     expect(choices({ state: old }).note).toBe(
       "The art director's doubts: It could serve any book.",
     );
-    expect(choices({ state: old }).items[0].remark).toBeUndefined();
+    expect(choices({ state: old }).items[0].remarks).toBeUndefined();
+  });
+
+  it('lets a revision replace the idea, with its source and its word, when the idea is what was refused', async () => {
+    // the revision comes back as another idea: the art director is told
+    // that the word changed, and the piece that is kept prints its own
+    llm({
+      directions: [
+        { ...DIRECTIONS[0], source: 'The song on the plane.' },
+        DIRECTIONS[1],
+        DIRECTIONS[2],
+      ],
+      verdicts: [
+        verdict(1, false, 'It has nothing of this book.'),
+        verdict(2, true, 'Nothing.'),
+      ],
+    });
+    const answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) =>
+      kind(req) === 'revise'
+        ? {
+            source: 'The well in the meadow.',
+            word: 'well',
+            idea: 'A shaft that darkens downward.',
+            program: MASS,
+          }
+        : answer?.(req),
+    );
+    const done = (await generate()).at(-1);
+    const [revise] = calls('revise');
+    expect(Object.keys(revise.schema.shape)).toEqual([
+      'source',
+      'word',
+      'idea',
+      'program',
+    ]);
+    expect(revise.prompt).toContain(
+      'If the objection is to the idea and not to the drawing, replace the idea: start from another particular thing in the book, and give its source, a new word and the new idea. If not, give the source, the word and the idea as they are.',
+    );
+    expect(calls('verdict')[1].prompt).toContain(
+      'The word printed with picture 1 is MEMORY. The designer replaced the idea: the word with picture 2 is WELL.',
+    );
+    expect(done?.data).toMatchObject({ concept: 'WELL' });
+    expect(done?.state.current).toMatchObject({
+      best: 'r1',
+      word: 'WELL',
+      idea: 'A shaft that darkens downward.',
+    });
+    expect(done?.state.current.pieces.at(-1)).toMatchObject({
+      id: 'r1',
+      word: 'WELL',
+      idea: 'A shaft that darkens downward.',
+      source: 'The well in the meadow.',
+    });
+    const items = choices({ state: done?.state }).items;
+    expect(items.slice(0, 4).map((v) => v.caption)).toEqual([
+      'MEMORY',
+      'LOSS',
+      'SNOW',
+      'WELL',
+    ]);
+    // the head is made for the piece that was kept, with its source
+    expect(calls('head')[0].prompt).toContain(
+      'The piece is WELL (A shaft that darkens downward.). It starts from this in the book: The well in the meadow.',
+    );
+
+    // the owner's Refine may replace the idea too; a designer that gives
+    // no source, word or idea keeps the piece's own
+    generateObject.mockReset();
+    generateObject.mockImplementation(async () => ({
+      source: 'The firefly on the roof.',
+      word: 'Firefly',
+      idea: 'One dot of light over the roofs.',
+      program: DOTS,
+    }));
+    const refined = await prepare({
+      config,
+      state: done?.state,
+      ctx,
+      request: { part: 'art', note: 'Use the firefly.' },
+    });
+    expect(refined.data).toMatchObject({ concept: 'FIREFLY' });
+    expect(refined.state.current.pieces.at(-1)).toMatchObject({
+      id: 'u1',
+      word: 'FIREFLY',
+      source: 'The firefly on the roof.',
+    });
+    // the piece the next Generate knows of is still the one that was kept
+    expect(refined.state.current).toMatchObject({ word: 'WELL', best: 'r1' });
+    generateObject.mockReset();
+    llm({ revisions: [LINES] });
+    const plain = await prepare({
+      config,
+      state: refined.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(plain.state.current.pieces.at(-1)).toMatchObject({
+      id: 'u2',
+      word: 'FIREFLY',
+      idea: 'One dot of light over the roofs.',
+      source: 'The firefly on the roof.',
+    });
   });
 
   it('revises once even when the art director calls the first pick good', async () => {
@@ -1059,7 +1220,10 @@ describe('the bookmark module', () => {
     // the page says why, and the doubt is the kept piece's remark
     const told = choices({ state: steps.at(-1)?.state });
     expect(told.note).toBe(fault);
-    expect(told.items[0]).toMatchObject({ status: 'Kept', remark: 'Flat.' });
+    expect(told.items[0]).toMatchObject({
+      status: 'Kept',
+      remarks: ['Art director: Flat.'],
+    });
 
     // a revision that prints worse, then one that changes nothing
     generateObject.mockReset();

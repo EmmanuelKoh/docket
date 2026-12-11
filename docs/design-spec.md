@@ -527,8 +527,9 @@ Slip page: one machine body. Nothing sits loose on the mat.
   given) and a note line for its state ("Chosen", "Kept", "Runs on",
   "Shown"). Under the pictures of a set, the remarks on its versions are
   listed: the version's name engraved soft at the left, in a column as
-  wide as a picture, and the sentence beside it as a note. Below 640px
-  the sentence is under the name. A version is its own
+  wide as a picture, and its sentences beside it as notes, one under the
+  other ("From the book: ...", "Art director: ..."). Below 640px the
+  sentences are under the name. A version is its own
   key: pressing it puts that version in the receipt above, and the one
   shown is the pressed one. Nothing on this plate is red but a failure on
   its status line, and nothing on it prints. A note under the row gives

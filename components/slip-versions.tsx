@@ -7,9 +7,9 @@
 // newest first. A version is also its own key: pressing it puts that
 // version on show (POST /api/slips/choose), so the receipt above shows it
 // and Print prints it. The version on show is the pressed one. A version
-// can carry a caption (a word or two, under its name) and a remark (a
-// sentence said of it): the remarks of a set are listed under its
-// pictures, each after the name of its version.
+// can carry a caption (a word or two, under its name) and remarks
+// (sentences about it): the remarks of a set are listed under its
+// pictures, each version's after its name.
 //
 // When the slip can refine parts of what is on show, the plate ends with
 // a Note field and one key for each part ("Refine artwork"). A key has
@@ -42,8 +42,8 @@ export type SlipVersion = {
   height?: number;
   /** A word or two about the version, under its name: "WATER" */
   caption?: string;
-  /** A sentence said of the version, listed under the pictures */
-  remark?: string;
+  /** Sentences about the version, listed under the pictures */
+  remarks?: string[];
 };
 
 /** A part of what is on show that the slip can refine, and its key's legend. */
@@ -155,14 +155,18 @@ export function SlipVersions({
               </li>
             ))}
           </ul>
-          {group.items.some((v) => v.remark) ? (
+          {group.items.some((v) => v.remarks?.length) ? (
             <dl className="sl-remarks">
               {group.items
-                .filter((v) => v.remark)
+                .filter((v) => v.remarks?.length)
                 .map((v) => (
                   <div key={v.id}>
                     <dt className="pk-engr pk-engr--soft">{v.label}</dt>
-                    <dd className="pk-note">{v.remark}</dd>
+                    {v.remarks?.map((remark) => (
+                      <dd key={remark} className="pk-note">
+                        {remark}
+                      </dd>
+                    ))}
                   </div>
                 ))}
             </dl>

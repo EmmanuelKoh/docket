@@ -351,8 +351,13 @@
   .sl-remarks > div {
     display: grid;
     grid-template-columns: 132px minmax(0, 1fr);
-    gap: 4px 28px;
+    gap: 2px 28px;
     align-items: baseline;
+  }
+
+  /* a version's sentences stand one under the other, beside its name */
+  .sl-remarks dd {
+    grid-column: 2;
   }
 
   .sl-remarks dt,
@@ -363,6 +368,10 @@
   @media (max-width: 639px) {
     .sl-remarks > div {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sl-remarks dd {
+      grid-column: 1;
     }
   }
 
