@@ -333,6 +333,39 @@
     margin-bottom: 4px;
   }
 
+  /* the version's caption: the word printed with the piece */
+  .sl-version-word {
+    font-size: 14px;
+    line-height: 1.3;
+    letter-spacing: 0.04em;
+  }
+
+  /* what was said of each version of a set: its name, then the sentence */
+  .sl-remarks {
+    display: grid;
+    gap: 8px;
+    margin: 0 0 18px;
+    max-width: 760px;
+  }
+
+  .sl-remarks > div {
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    gap: 4px 28px;
+    align-items: baseline;
+  }
+
+  .sl-remarks dt,
+  .sl-remarks dd {
+    margin: 0;
+  }
+
+  @media (max-width: 639px) {
+    .sl-remarks > div {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   /* the status line keeps its height when it is empty */
   .sl-version > .pk-note {
     min-height: 1.45em;

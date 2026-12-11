@@ -502,7 +502,13 @@ type Kept = { best?: string; pieces?: { id: string; program: string }[] };
 const keptProgram = (current: Kept | undefined) =>
   current?.pieces?.find((p) => p.id === current.best)?.program;
 
-const verdict = (choice: number, good: boolean, weak = 'It is polite.') => ({
+const verdict = (
+  choice: number,
+  good: boolean,
+  weak = 'It is polite.',
+  reviews?: string[],
+) => ({
+  ...(reviews ? { reviews } : {}),
   choice,
   good,
   weak,
@@ -704,6 +710,7 @@ describe('the bookmark module', () => {
             idea: 'A mass with a hole cut in it.',
             program: MASS,
             bits: pack(mass),
+            review: 'It is polite.',
           },
           {
             id: 'd3',
@@ -718,6 +725,7 @@ describe('the bookmark module', () => {
             idea: 'A mass with a hole cut in it.',
             program: BOTH,
             bits: pack(both),
+            review: 'Nothing.',
           },
         ],
         heads: [{ id: 'h1', for: 'r1', program: STRIP, bits: pack(strip) }],
@@ -773,7 +781,19 @@ describe('the bookmark module', () => {
         ['1.h1', 'Head 1', '', true],
       ],
     );
-    expect(listed.note).toBe("The art director's doubts: Worse.");
+    // each artwork has its word, and what the art director said of it:
+    // the first pick, and the revision it kept over the later one
+    expect(listed.note).toBeUndefined();
+    expect(
+      listed.items.slice(0, 5).map((v) => [v.caption, v.remark ?? '']),
+    ).toEqual([
+      ['MEMORY', ''],
+      ['LOSS', 'It is polite.'],
+      ['SNOW', ''],
+      ['LOSS', 'Worse.'],
+      ['LOSS', ''],
+    ]);
+    expect(listed.items.at(-1)?.caption).toBeUndefined(); // a head has no word
     const lines = await draw(LINES);
     const strip = await draw(STRIP, { h: HEAD_H });
     expect(listed.items[0].image).toBe(toPng(lines));
@@ -836,6 +856,89 @@ describe('the bookmark module', () => {
     await expect(
       choose({ state: steps[1].state, ctx, choice: '1.d1' }),
     ).rejects.toThrow('Wait until Generate is ready.');
+  });
+
+  it('keeps what the art director said of each artwork, and a version from before that keeps the old note', async () => {
+    llm({
+      verdicts: [
+        verdict(2, false, 'It is a diagram.', [
+          'Lines with no reason.',
+          'A blot.',
+          '  Static.  ',
+        ]),
+        verdict(2, false, 'Still a diagram.', ['The blot again.', 'Sharper.']),
+        verdict(1, false, 'It could serve any book.', [
+          'Holds.',
+          'x'.repeat(400),
+        ]),
+      ],
+      revisions: [BOTH, DOTS],
+    });
+    const done = (await generate()).at(-1);
+
+    // the art director is asked for a sentence on each picture, in the
+    // schema and in words
+    const [pick, judge] = calls('verdict');
+    expect(Object.keys(pick.schema.shape)[0]).toBe('reviews');
+    expect(pick.prompt).toContain(
+      'Say in a sentence what is weak in each. Then choose the strongest.',
+    );
+    expect(judge.prompt).toContain(
+      'Say in a sentence what is weak in each. Then choose the one to print.',
+    );
+
+    // each artwork keeps the latest remark on it. Of the one chosen, that
+    // is what was called weak: the status line and the tile say the same
+    const said = Object.fromEntries(
+      choices({ state: done?.state })
+        .items.filter((v) => v.caption)
+        .map((v) => [v.id, v.remark]),
+    );
+    expect(said).toEqual({
+      '1.d1': 'Lines with no reason.',
+      '1.d2': 'The blot again.', // seen again beside its revision
+      '1.d3': 'Static.',
+      '1.r1': 'It could serve any book.', // kept at the end
+      '1.r2': 'x'.repeat(300),
+    });
+    expect(done?.note).toBe('Ready, with doubts: It could serve any book.');
+    expect(choices({ state: done?.state }).note).toBeUndefined();
+    expect(done?.state.current.pieces[3]).toMatchObject({
+      id: 'r1',
+      review: 'It could serve any book.',
+    });
+
+    // a refinement was shown to no one: it has its word and no remark
+    generateObject.mockReset();
+    llm({ revisions: [LINES] });
+    const refined = await prepare({
+      config,
+      state: done?.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(
+      choices({ state: refined.state }).items.find((v) => v.id === '1.u1'),
+    ).toMatchObject({ caption: 'LOSS', label: 'Refinement 1' });
+    expect(
+      choices({ state: refined.state }).items.find((v) => v.id === '1.u1')
+        ?.remark,
+    ).toBeUndefined();
+
+    // a piece from before remarks were kept: the doubts are a note, as
+    // they were
+    const cur = done?.state.current as { pieces: Record<string, unknown>[] };
+    const old = {
+      ...done?.state,
+      current: {
+        ...cur,
+        pieces: cur.pieces.map(({ review: _review, ...piece }) => piece),
+      },
+    };
+    expect(choices({ state: old }).note).toBe(
+      "The art director's doubts: It could serve any book.",
+    );
+    expect(choices({ state: old }).items[0].remark).toBeUndefined();
   });
 
   it('revises once even when the art director calls the first pick good', async () => {
@@ -953,9 +1056,10 @@ describe('the bookmark module', () => {
       note: `Ready, with doubts: Flat. ${fault}`,
     });
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
-    expect(choices({ state: steps.at(-1)?.state }).note).toBe(
-      `The art director's doubts: Flat. ${fault}`,
-    );
+    // the page says why, and the doubt is the kept piece's remark
+    const told = choices({ state: steps.at(-1)?.state });
+    expect(told.note).toBe(fault);
+    expect(told.items[0]).toMatchObject({ status: 'Kept', remark: 'Flat.' });
 
     // a revision that prints worse, then one that changes nothing
     generateObject.mockReset();

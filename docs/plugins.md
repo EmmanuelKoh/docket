@@ -199,7 +199,7 @@ title of the book and the pictures.
 1. The designer makes three directions that are different in kind. Each
    direction is a program.
 2. The plugin runs the programs and draws the three pictures.
-3. The art director chooses one picture and says what is weak in it.
+3. The art director says what is weak in each picture and chooses one.
 4. The designer changes the program to answer the art director. This step
    always occurs, also when the art director is satisfied with the first
    picture.
@@ -288,17 +288,22 @@ book starts a new list.
   prints.
 - Runs on: a head that is the artwork running on above the title.
 
+Each artwork has its word below its name. Below the pictures of a set,
+the plate lists what the art director said about each artwork. Thus you
+can see why the art director chose one, kept one or did not use one. A
+refinement and a head have no such sentence, because the art director
+did not see them.
+
 Select a version to show it. The heads are a set of their own: you
 select the artwork and the head separately, and each one stays when you
 change the other. The first of the heads is No head. Select it to print
-the rule in place of a head. The art director's last objection stays below the
-versions.
+the rule in place of a head.
 
-![The Versions plate after one Generate and two refinements: a row of six small pieces of paper with three directions, two revisions and one refinement, a set named Heads with two strips, the words Chosen, Kept or Shown under some of them, then a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)
+![The Versions plate after one Generate and one refinement: a row of six small pieces of paper, each with its name, its word and a state such as Chosen, Kept or Shown under it, then one sentence from the art director for each of the five artworks it saw, a set named Heads with a bare strip named No head and one head, a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)
 
 The picture is from a test in which a script answered in place of Gemini,
-with trial programs and two heads that were made by hand. Gemini did not
-make them.
+with trial programs, a head that was made by hand and sentences that were
+written for the test. Gemini did not make them.
 
 If you select Print while Generate works, the plugin prints the version
 that the preview shows at that time. Generate continues.
@@ -438,7 +443,8 @@ export const configLabels = { someKey: 'label' };
 // sentence for the status line. request ({ part, note }) asks to refine one part of what
 // was prepared: part is an id from choices().refine, note is the owner's words.
 // Optional with prepare: export function choices({ state }) returns { items, refine?, note? }:
-// the versions of what it prepared ({ id, label, status, image, shown, group?, height? })
+// the versions of what it prepared ({ id, label, status, image, shown, group?, height?,
+// caption?, remark? }: caption is a word or two under the name, remark a sentence about it)
 // and the parts it can refine now ({ id, label }, one key each), and
 // export async function choose({ config, state, ctx, choice }) returns { state, data }
 // for the version to show.

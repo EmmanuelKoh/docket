@@ -305,6 +305,7 @@ const HeadProgram = z.object({
   program: z.string().describe(PROGRAM),
 });
 const Verdict = z.object({
+  reviews: z.array(z.string()).describe('One plain sentence on each picture, in the order given: what is weak in it. No praise.'),
   choice: z.number().describe('The number of the picture you choose.'),
   good: z.boolean().describe('True only if you would print it as it is and a reader would keep it. A first proposal is seldom that good.'),
   weak: z.string().describe('What is weak in the one you chose, plainly, in one or two sentences.'),
@@ -498,7 +499,7 @@ const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
 const stored = v => (isHead(v)
   ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}) }
-  : { id: v.id, word: v.word, idea: v.idea, program: v.program, bits: v.bits });
+  : { id: v.id, word: v.word, idea: v.idea, program: v.program, bits: v.bits, ...(v.review ? { review: v.review } : {}) });
 
 // One LLM call, by the first of the slip's models the provider lets this
 // key use. A model it refuses (an id it does not know, or one the key has
@@ -527,6 +528,16 @@ async function ask(job, req) {
 }
 
 const byId = (cur, id) => cur.pieces.find(p => p.id === id);
+// What the art director said of each picture it was shown, kept with the
+// piece: `review` is its latest remark on that artwork. Of the one it
+// chose, that is what it called weak.
+function reviewed(pieces, reply, chosen, weak) {
+  const said = Array.isArray(reply?.reviews) ? reply.reviews : [];
+  pieces.forEach((p, n) => {
+    const remark = p === chosen ? weak || text(said[n], 300) : text(said[n], 300);
+    if (remark) p.review = remark;
+  });
+}
 const NAMES = { d: 'Direction', r: 'Revision', u: 'Refinement', h: 'Head' };
 const labelOf = id => `${NAMES[id[0]] ?? 'Version'} ${id.slice(1)}`;
 // Something that was asked for and is not among the versions, in a sentence
@@ -760,13 +771,14 @@ async function think(job) {
         DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
         `${shown.length === 1 ? 'One picture follows: proposal 1' : `${shown.length} pictures follow, in order: proposals 1 to ${shown.length}`} for this book's artwork. Each shows the field at two pixels to a dot.`,
         shown.map((p, n) => (cannotPrint(p) ? `Proposal ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
-        'Choose the strongest.',
+        'Say in a sentence what is weak in each. Then choose the strongest.',
       ].filter(Boolean).join('\n\n'),
     });
     const best = shown[Math.min(shown.length, Math.max(1, Math.round(Number(reply.choice) || 1))) - 1];
     cur.best = best.id;
     cur.picked = best.id;
     cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    reviewed(shown, reply, best, cur.verdict.weak);
     cur.stage = 'revise'; // also when it was called good: nothing prints unrevised
     return;
   }
@@ -810,11 +822,12 @@ async function think(job) {
           DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
           `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
           [best, rival].map((p, n) => (cannotPrint(p) ? `Picture ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
-          'Choose the one to print.',
+          'Say in a sentence what is weak in each. Then choose the one to print.',
         ].filter(Boolean).join('\n\n'),
       });
       kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
       cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+      reviewed([best, rival], reply, kept, cur.verdict.weak);
     }
     // Only now is the round over: a call that failed leaves it to be tried again.
     cur.rounds += 1;
@@ -1119,10 +1132,13 @@ const bare = () => {
 // chose first, the one it kept, and the one on show; then the heads, as
 // a set of their own. When earlier runs are kept too, each set names its
 // run. Where there are heads, the first of them is "No head": the owner
-// can always print the plain rule in place of a head. `refine` lists what the owner may ask to have refined now, each
-// with the legend of its key. `note` is the art director's last objection
-// when it was not satisfied, and what could not be drawn or made in the
-// latest run.
+// can always print the plain rule in place of a head. Each artwork has
+// its word as `caption`, and as `remark` what the art director said of it
+// when it was shown one: the owner sees why a piece was chosen, kept or
+// passed over. A refinement and a head were shown to no one and have no
+// remark. `refine` lists what the owner may ask to have refined now, each
+// with the legend of its key. `note` is what could not be drawn or made in
+// the latest run.
 export function choices({ state }) {
   const cur = state?.current;
   if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
@@ -1134,7 +1150,9 @@ export function choices({ state }) {
     ...r.pieces.filter(drawn).map(p => ({
       id: `${r.run}.${p.id}`,
       label: labelOf(p.id),
+      caption: p.word,
       status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
+      ...(p.review ? { remark: p.review } : {}),
       image: toPng(dotsOf(p)),
       shown: `${r.run}.${p.id}` === on.art?.ref,
       ...(several ? { group: `Generate ${r.run}` } : {}),
@@ -1156,7 +1174,9 @@ export function choices({ state }) {
   const refine = done && on.art
     ? [{ id: 'art', label: 'Refine artwork' }, { id: 'head', label: on.head ? 'Refine head' : 'Make head' }]
     : [];
-  const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak ? `The art director's doubts: ${cur.verdict.weak}` : '';
+  // The last objection is the kept piece's remark. It is a note of its own
+  // only for a piece from before each artwork kept what was said of it.
+  const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak && !byId(cur, cur.best)?.review ? `The art director's doubts: ${cur.verdict.weak}` : '';
   const note = [doubts, ...(cur.lost ?? [])].filter(Boolean).join(' ');
   return { items, ...(refine.length ? { refine } : {}), ...(note ? { note } : {}) };
 }
