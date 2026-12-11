@@ -318,8 +318,8 @@ describe('the trial programs', () => {
       expect(out.height).toBeLessThanOrEqual(2400);
       expect(out.height).toBeGreaterThan(2368); // the tab's foot is on the print
 
-      // each field where the template places it: the front upside down at
-      // the head of the strip, the back 294 rows into the second face
+      // each field where the data places it: the front upside down in the
+      // head of the strip, the back in the second face
       const printed = PNG.sync.read(out.preview);
       const differs = (dots: Uint8Array, left: number, top: number) => {
         let n = 0;
@@ -332,8 +332,8 @@ describe('the trial programs', () => {
         }
         return n;
       };
-      expect(differs(turned(front), 4, 186)).toBe(0);
-      expect(differs(back, 4, 1120 + 294)).toBe(0);
+      expect(differs(turned(front), 4, data.front_top)).toBe(0);
+      expect(differs(back, 4, 1120 + data.back_top)).toBe(0);
     },
   );
 });
@@ -1249,17 +1249,24 @@ describe('the Bookmark template', () => {
     expect(reference.data).toEqual(await sampleData());
   });
 
-  it('sets the title and the author on the front, and no count or series name', async () => {
+  it('sets the title and the author on the front, and no count, series name, code or VERSO on a face', async () => {
     expect(reference.template).toContain('{{ author }}');
-    expect(reference.template).not.toMatch(/FOLD|\{\{ n \}\}/);
+    expect(reference.template).not.toMatch(/FOLD|VERSO|\{\{ n \}\}/);
+    // the code for the title is on the tab only
+    expect(reference.template.match(/\{\{ short \}\}/g)).toHaveLength(1);
     // every line of small text is drawn twice, half a dot apart: plain, it
     // prints one dot thick and reads too light
     expect(
       reference.template.match(/text-shadow:0\.5px 0 0 #000/g),
-    ).toHaveLength(6);
+    ).toHaveLength(3);
     expect(
       reference.template.match(/font-size:1[4-6]px(?![^"]*text-shadow)/g),
     ).toBeNull();
+    // the text and the rules keep to the edges of the artwork's field
+    expect(reference.template).not.toMatch(
+      /left:0;top:\d+px;width:256px;height:2px/,
+    );
+
     const dots = await draw(LINES);
     const face = { word: 'MEMORY', number: 3, front: dots, back: dots };
     // the author reaches the template escaped, and a long one is cut to
@@ -1274,32 +1281,61 @@ describe('the Bookmark template', () => {
     }).author;
     expect(long).toBe(`${'x'.repeat(55)}…`);
     expect(bookmarkData({ ...face, title: 'Dune' }).author).toBe('');
+  });
 
-    // the longest title with a two-line author still clears the artwork,
-    // and a face with no author prints as before: the artwork is where the
-    // template places it either way
-    for (const author of [
-      'Gabriel José de la Concordia García Márquez and others',
-      '',
-    ]) {
-      const data = bookmarkData({
-        ...face,
-        title: 'One Hundred Years of Solitude and the Autumn of the Patriarch',
-        author,
-      });
+  it('centres the artwork in the room between the text and the rule at the foot', async () => {
+    const dots = await draw(LINES);
+    const face = { word: 'MEMORY', number: 3, front: dots, back: dots };
+    // a short title: the text ends at row 143 and the rule is at 961, so
+    // the artwork's 640 rows start at 232, with 89 clear above and below.
+    // On the strip the front is upside down: 1120 - (232 + 640).
+    const short = bookmarkData({
+      ...face,
+      title: 'Dune',
+      author: 'Frank Herbert',
+    });
+    expect([short.title_size, short.front_top, short.back_top]).toEqual([
+      44, 248, 207,
+    ]);
+    // the longest text: the artwork keeps its least distance from it and
+    // stays above the rule
+    const tall = bookmarkData({
+      ...face,
+      title: 'One Hundred Years of Solitude and the Autumn of the Patriarch',
+      author: 'Gabriel José de la Concordia García Márquez and others',
+    });
+    const top = 1120 - 640 - tall.front_top;
+    expect(top).toBeGreaterThanOrEqual(64 + 22);
+    expect(top + 640).toBeLessThanOrEqual(961 - 12);
+
+    // through the renderer: the artwork is where the data places it, dot
+    // for dot, so no text lies in its field. With the longest text, with a
+    // title alone, and with data from before the artwork moved (which
+    // prints it where it used to be).
+    const { front_top: _f, back_top: _b, ...old } = short;
+    const cases: [Record<string, unknown>, number, number][] = [
+      [tall, tall.front_top, tall.back_top],
+      [short, short.front_top, short.back_top],
+      [old, 186, 294],
+    ];
+    const upside = turned(dots);
+    for (const [data, frontTop, backTop] of cases) {
       const out = await renderToEscpos(reference.template, data);
       expect(out.encoding.mode).toBe('raster');
       const printed = PNG.sync.read(out.preview);
-      let differs = 0;
-      const upside = turned(dots);
-      for (let y = 0; y < ART_H; y++) {
-        for (let x = 0; x < ART_W; x++) {
-          const ink =
-            printed.data[((186 + y) * printed.width + 4 + x) * 4] === 0;
-          if (ink !== (upside[y * ART_W + x] === 1)) differs++;
+      const differs = (field: Uint8Array, at: number) => {
+        let n = 0;
+        for (let y = 0; y < ART_H; y++) {
+          for (let x = 0; x < ART_W; x++) {
+            const ink =
+              printed.data[((at + y) * printed.width + 4 + x) * 4] === 0;
+            if (ink !== (field[y * ART_W + x] === 1)) n++;
+          }
         }
-      }
-      expect(differs, author || 'no author').toBe(0);
+        return n;
+      };
+      expect(differs(upside, frontTop)).toBe(0);
+      expect(differs(dots, 1120 + backTop)).toBe(0);
     }
   }, 60_000);
 });

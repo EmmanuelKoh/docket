@@ -309,8 +309,9 @@ The three directions and the kept piece of two trials:
 ### The print
 
 The front of the bookmark has the title and the author above the artwork.
-The back has the word, the artwork again and the title at the foot. A
-short code for the title is at the top of each face and on the tab.
+The back has the word, the artwork again and the title at the foot. On
+each face the artwork is in the middle of the space below the text. A
+short code for the title is on the tab.
 
 ![The front and the back of four bookmarks, side by side. Each front has the title and the author above the artwork. Each back has one word above the artwork and the title at the foot](images/bookmark-faces.jpg)
 
