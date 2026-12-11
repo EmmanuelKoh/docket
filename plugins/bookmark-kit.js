@@ -6,7 +6,8 @@
 // evaluates it inside the sandbox, ahead of the model's program, so the kit
 // and the program share one world that has no way out. It is written in
 // plain old JavaScript with no dependency on anything outside itself.
-// GUIDE is the same kit described for the model, line for line.
+// GUIDE is the same kit described for the model, line for line, for the
+// artwork's field. guide(h) is the same for a field h rows tall.
 //
 // A field is W by H dots, each black or white. Everything draws through
 // put(), which keeps to the field and to the mask, in the current ink.
@@ -16,7 +17,7 @@ export const KIT_NAMES = [
   'mask', 'hatch', 'tone', 'get', 'rand', 'noise',
 ];
 
-export const GUIDE = `  W, H                      the field: 248 by 640 dots. (0, 0) is its top left corner.
+export const guide = h => `  W, H                      the field: 248 by ${h} dots. (0, 0) is its top left corner.
   back                      false while the front is drawn, true for the back
   ink(on)                   true: what follows draws black (the start).
                             false: what follows draws white, to cut into black.
@@ -48,6 +49,8 @@ export const GUIDE = `  W, H                      the field: 248 by 640 dots. (0
                             both faces.
   noise(x, y, n)            smooth, -1 to 1, changes over about one unit. n
                             picks another field of noise (0 if left out).`;
+
+export const GUIDE = guide(640);
 
 export const KIT = `
 function makeKit(W, H, seed, back) {

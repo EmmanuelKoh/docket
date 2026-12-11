@@ -13,14 +13,17 @@
 // What comes out is a string of dots, nothing else. The engine loads only
 // when a program is drawn, so no other route pays for it.
 //
-// A drawing is a field of ART_W by ART_H dots, black or white: the dots
-// that print are the dots drawn.
+// A drawing is a field of dots, black or white: the dots that print are the
+// dots drawn. The artwork's field is ART_W by ART_H. The head's, the strip
+// at the top of a face, is as wide and HEAD_H tall. A field is kept as one
+// byte a dot, row after row, so its length tells its height.
 
 import zlib from 'node:zlib';
 import { KIT, KIT_NAMES } from './bookmark-kit.js';
 
 export const ART_W = 248; // the artwork's field on a face, in dots (31 mm)
 export const ART_H = 640; // (80 mm)
+export const HEAD_H = 56; // the head's field is as wide and this tall (7 mm)
 export const MAX_PROGRAM = 12_000; // characters
 const DRAW_MS = 8000;
 const MEMORY_MB = 64;
@@ -29,10 +32,10 @@ const SEED = 20261211; // rand() and noise() are the same at every run
 
 let engine; // the engine's modules, loaded at the first draw
 
-// Run a program for one face. Returns the field as one byte a dot, 1 for
-// black. Throws an Error whose message says, for the program's author,
-// what went wrong.
-export async function draw(program, { back = false, ms = DRAW_MS } = {}) {
+// Run a program for one face, on a field `h` rows tall. Returns the field
+// as one byte a dot, 1 for black. Throws an Error whose message says, for
+// the program's author, what went wrong.
+export async function draw(program, { back = false, ms = DRAW_MS, h = ART_H } = {}) {
   const source = String(program ?? '');
   if (!source.trim()) throw new Error('The program is empty.');
   if (source.length > MAX_PROGRAM) throw new Error(`The program is longer than ${MAX_PROGRAM} characters.`);
@@ -72,14 +75,14 @@ export async function draw(program, { back = false, ms = DRAW_MS } = {}) {
   if (kit.error) throw fail(kit);
   const names = KIT_NAMES.join(', ');
   const result = vm.evalCode(
-    `(function () { var kit = makeKit(${ART_W}, ${ART_H}, ${SEED}, ${back ? 'true' : 'false'}); (function (${names}) { "use strict";
+    `(function () { var kit = makeKit(${ART_W}, ${h}, ${SEED}, ${back ? 'true' : 'false'}); (function (${names}) { "use strict";
 ${source}
 }).apply(null, [${KIT_NAMES.map(n => `kit.api.${n}`).join(', ')}]); return kit.pack(); })()`,
     'program.js',
   );
   if (result.error) throw fail(result);
   const packed = vm.getString(result.value);
-  const dots = new Uint8Array(ART_W * ART_H);
+  const dots = new Uint8Array(ART_W * h);
   for (let i = 0; i < packed.length && i * 4 < dots.length; i++) {
     const v = Number.parseInt(packed[i], 16);
     dots[i * 4] = (v >> 3) & 1;
@@ -99,8 +102,8 @@ export function pack(dots) {
   return zlib.deflateSync(bytes, { level: 9 }).toString('base64');
 }
 
-export function unpack(text) {
-  const dots = new Uint8Array(ART_W * ART_H);
+export function unpack(text, h = ART_H) {
+  const dots = new Uint8Array(ART_W * h);
   try {
     const bytes = zlib.inflateSync(Buffer.from(String(text), 'base64'), { maxOutputLength: dots.length });
     for (let i = 0; i < dots.length && i >> 3 < bytes.length; i++) dots[i] = (bytes[i >> 3] >> (7 - (i & 7))) & 1;
@@ -115,7 +118,7 @@ export const turned = dots => Uint8Array.from(dots).reverse();
 // The field as a 1-bit PNG data: URL, each dot `scale` pixels wide.
 export function toPng(dots, scale = 1) {
   const w = ART_W * scale;
-  const h = ART_H * scale;
+  const h = (dots.length / ART_W) * scale;
   const stride = Math.ceil(w / 8) + 1; // a filter byte, then the packed row
   const rows = Buffer.alloc(stride * h, 0);
   for (let y = 0; y < h; y++) {
@@ -154,10 +157,11 @@ export function toPng(dots, scale = 1) {
 // changes a dot in chunks, turned round, which the fold was not laid out
 // for). An empty list of problems means fit to print, not good.
 export function measure(dots) {
+  const rows = dots.length / ART_W;
   let ink = 0;
   let lone = 0;
   let flips = 0;
-  for (let y = 0; y < ART_H; y++) {
+  for (let y = 0; y < rows; y++) {
     for (let x = 0; x < ART_W; x++) {
       const v = dots[y * ART_W + x];
       if (x && v !== dots[y * ART_W + x - 1]) flips++;
@@ -166,13 +170,13 @@ export function measure(dots) {
       let near = 0;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
-          if ((dx || dy) && x + dx >= 0 && x + dx < ART_W && y + dy >= 0 && y + dy < ART_H && dots[(y + dy) * ART_W + x + dx]) near++;
+          if ((dx || dy) && x + dx >= 0 && x + dx < ART_W && y + dy >= 0 && y + dy < rows && dots[(y + dy) * ART_W + x + dx]) near++;
         }
       }
       if (near < 2) lone++;
     }
   }
-  const total = ART_W * ART_H;
+  const total = ART_W * rows;
   const pct = n => Math.round(n * 100);
   const facts = { ink: ink / total, lone: ink ? lone / ink : 0, flips: flips / total };
   const problems = [];

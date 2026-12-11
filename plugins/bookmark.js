@@ -31,22 +31,36 @@
 // A revision whose program does not run goes back to the designer once,
 // with the fault, before the round is given up. What could not be drawn
 // or made is said on the slip's page, not only in the log.
+//   head    the designer makes the head for the piece that was kept: the
+//           strip at the top of each face, which is all that shows while
+//           the book is closed. It is a second program, on its own small
+//           field, so the head and the artwork can each be changed
+//           without the other.
+// A revision or a head whose program does not run goes back to the
+// designer once, with the fault, before it is given up. What could not be
+// drawn or made is said on the slip's page, not only in the log.
 // The art director never reads the designer's notes, so a piece cannot
 // pass on its explanation. Its last verdict goes on the status line: when
-// it has doubts, the owner knows to generate again. Every direction and
-// revision that drew is kept as a version of the piece: the slip's page
-// lists them (choices) and the owner can put any one on show (choose),
-// whatever the art director preferred. The versions of the last three
-// Generates for the same book stay.
+// it has doubts, the owner knows to generate again or to refine.
+//
+// Every direction, revision and head that drew is kept as a version: the
+// slip's page lists them (choices) and the owner can put any artwork and
+// any head on show (choose), whatever the art director preferred. The
+// versions of the last three Generates for the same book stay.
+//
+// Refine (slips.prepare with a request) is the owner's own round: the
+// designer revises the artwork or the head on show, to the owner's note
+// when there is one. The result is one more version, put on show. It is
+// one call, and two when the program has to be mended.
 //
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
 // page call again). Drawing is cheap and is fitted in around the call. A
-// Generate is four to six calls, and up to eight when a revision has to
-// be mended.
+// Generate is five to seven calls, and up to ten when a revision and the
+// head have to be mended.
 //
-// The front carries the title and the author over the artwork. The back
-// carries the word and the artwork again.
+// The front carries the head, then the title and the author over the
+// artwork. The back carries the head, the word and the artwork again.
 //
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
@@ -63,12 +77,12 @@
 //                such model, no access, no quota left) is passed over for
 //                the next, and the account's default model comes last. A
 //                free key has no quota for the Pro model and a small daily
-//                one for Flash, so a Generate is at most eight calls.
+//                one for Flash, so a Generate is at most ten calls.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
-import { draw, MAX_PROGRAM, measure, pack, toPng, turned, unpack } from './bookmark-draw.js';
-import { GUIDE } from './bookmark-kit.js';
+import { ART_H, draw, HEAD_H, MAX_PROGRAM, measure, pack, toPng, turned, unpack } from './bookmark-draw.js';
+import { GUIDE, guide } from './bookmark-kit.js';
 
 export const id = 'bookmark';
 
@@ -94,9 +108,9 @@ export const templates = ['Folded Bookmark'];
 
 const OBJECT = `THE OBJECT
 A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
-printer. The top of its front carries the book's title and one word. Below them
-is the field for the artwork: 31 mm wide and 80 mm tall. The back carries the
-word and the artwork again.
+printer. Its front carries, from the top: the head, a strip 31 mm wide and 7 mm
+tall; the book's title and its author; and the field for the artwork, 31 mm
+wide and 80 mm tall. The back carries the head, one word and the artwork again.
 It is held in the hand and seen at reading distance, at its real size. It lives
 in a book for weeks. Then someone keeps it or throws it away.`;
 
@@ -138,7 +152,7 @@ const JUDGMENT = `JUDGMENT
   symbolism for depth. Do not spend effort on explaining. A strong piece
   survives the removal of its explanation.`;
 
-const MATERIAL = `THE MATERIAL
+const PAPER = `THE MATERIAL
 - One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
   as a texture: stipple, hatching, a field of dots.
 - Print runs darker than the screen. A dot texture darker than half tone fuses
@@ -147,9 +161,11 @@ const MATERIAL = `THE MATERIAL
 - The finest line that prints well is 2 dots wide. A lone dot is faint. A
   white line cut into black needs 3 dots to stay open. Lines packed closer
   than 4 dots, centre to centre, fuse into grey.
-- The field is tall and narrow, five to two, and small. Judge the piece at
-  31 mm wide, not enlarged.
 - The paper is thin and cheap, and the print fades in a few years.`;
+
+const MATERIAL = `${PAPER}
+- The field is tall and narrow, five to two, and small. Judge the piece at
+  31 mm wide, not enlarged.`;
 
 const MEDIUM = `THE MEDIUM
 You write a program in JavaScript that draws the artwork dot by dot. The
@@ -174,6 +190,55 @@ turned top to foot.`;
 export const BRIEF = [
   'You make the artwork for a bookmark, for one book.',
   OBJECT, ASKED, READING, JUDGMENT, MATERIAL,
+].join('\n\n');
+
+// The head's brief. A trial of an earlier wording, which said only how a
+// head looks (fills its strip, is cut by its edges, has mass), got the same
+// close crop with a black wedge for six unlike books. This one says first
+// what the head is for.
+const HEAD = `THE HEAD
+While the book is closed, the top of the bookmark is all that shows above the
+pages: a strip 31 mm wide and 7 mm tall, and often only its top 5 mm. It is
+seen every day for weeks. Under it come the title, then the piece.
+- The head is a second, small picture that answers the piece. With the book
+  open the two are read together, the top and the body of one object. It may
+  be the piece going on above the title, as if the title lay over one
+  picture. It may be the piece's subject seen from much nearer, or from far
+  off. It may be what stands at the other end of what the piece shows: what
+  made it, what it leads to, where it is seen from. These are kinds of
+  answer, not a list to choose from.
+- With the book closed it stands alone, so it must be a picture in its own
+  right: something a person can make out and would look at again, with no
+  explanation. A strip of texture is not a picture. A slice left over from
+  the piece is not a picture.
+- It is not an icon, a logo or an emblem: nothing small, centred and alone on
+  blank paper. It uses its whole strip from edge to edge, as a view does, and
+  the strip's edges may cut what is in it.
+- At this size only a few large shapes survive. Give it a mass of black, a
+  good share of bare paper, and at most one texture. Keep the black under
+  half of the strip.
+- Its top 5 mm, the first 40 rows, must hold when the rows under them are
+  hidden.
+- What it shows must make sense: a thing lies, stands, hangs or casts its
+  shadow as it would.`;
+
+const HEAD_MEDIUM = `THE MEDIUM
+You write a program in JavaScript that draws the head dot by dot. The program
+is a list of statements. It may use the language, Math, and these and nothing
+else:
+${guide(HEAD_H)}
+There is no text: no letters and no numerals. The program must finish in two
+seconds. It may be ${MAX_PROGRAM} characters long, and a field this small
+seldom needs a tenth of that.
+The head is drawn once and printed at the top of both faces, so back is
+always false here.`;
+
+export const HEAD_BRIEF = [
+  'You make the head of a bookmark, for one book and for the piece of artwork already made for it.',
+  OBJECT, HEAD, READING, JUDGMENT,
+  `${PAPER}
+- The strip is wide and very low, more than four to one, and small. Judge the
+  head at 31 mm wide, not enlarged.`,
 ].join('\n\n');
 
 const DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
@@ -208,13 +273,15 @@ const Verdict = z.object({
 
 // A face, in dots from its top (the fold) and its outer edge. The artwork's
 // field is ART_W by ART_H (plugins/bookmark-draw.js) and starts EDGE from
-// the edge; the text and the rules keep to the same two edges. The template
-// (scripts/build-bookmark-template.mjs) is laid out from these numbers.
+// the edge; the head, the text and the rules keep to the same two edges.
+// The template (scripts/build-bookmark-template.mjs) is laid out from these
+// numbers.
 export const FACE = {
   rows: 1120, // 140 mm
   edge: 4,
   wide: 248,
-  rule: 52, // the rule at the head
+  head: HEAD_H, // the head's strip, from the top of the face
+  rule: 52, // the rule at the head of a face that has no head
   text: 64, // where the title starts on the front, and the word on the back
   foot: 961, // the rule at the foot
   art: 640,
@@ -265,13 +332,9 @@ const authorLine = author => {
   return name.length > 56 ? `${name.slice(0, 55).trimEnd()}…` : name;
 };
 
-// The template's data for a piece: `front` and `back` are fields of dots.
-// `front_top` and `back_top` place the artwork on each face, by rows from
-// the top of the strip and of the back: the text above it has no fixed
-// height, and the artwork sits in the middle of the room left. `n` numbers
-// the book; the template no longer prints it, and a stored copy of an
-// older template still does.
-export function bookmarkData({ title, author, word, number, front, back }) {
+// How a piece's text sets, and so where its artwork starts on each face, by
+// rows from the top of the face.
+function setting({ title, author, word }) {
   const concept = wordOf(word);
   const fit = titleFit(title);
   const name = authorLine(author);
@@ -281,24 +344,39 @@ export function bookmarkData({ title, author, word, number, front, back }) {
   const conceptSize = concept.length > 13 ? 21 : 24;
   const frontEnd = FACE.text + fit.lines * fit.size * 1.16 + (nameLines ? 9 + nameLines * 16 * 1.2 : 0);
   const backEnd = FACE.text + conceptSize * 1.2;
+  return { concept, conceptSize, fit, name, front: artTop(frontEnd), back: artTop(backEnd) };
+}
+
+// The template's data for a piece: `front` and `back` are fields of dots,
+// and so is `head`, the strip at the top of both faces, when the piece has
+// one. `front_top` and `back_top` place the artwork on each face, by rows
+// from the top of the strip and of the back: the text above it has no
+// fixed height, and the artwork sits in the middle of the room left. `n`
+// numbers the book; the template no longer prints it, and a stored copy of
+// an older template still does.
+export function bookmarkData({ title, author, word, number, front, back, head }) {
+  const set = setting({ title, author, word });
   return {
     n: String(number).padStart(2, '0'),
     short: shortOf(title),
-    concept,
-    concept_size: conceptSize,
+    concept: set.concept,
+    concept_size: set.conceptSize,
     title: escapeHtml(title),
-    title_size: fit.size,
-    author: escapeHtml(name),
+    title_size: set.fit.size,
+    author: escapeHtml(set.name),
     front_art: toPng(turned(front)),
     back_art: toPng(back),
     // the front is printed upside down at the head of the strip
-    front_top: FACE.rows - (artTop(frontEnd) + FACE.art),
-    back_top: artTop(backEnd),
+    front_top: FACE.rows - (set.front + FACE.art),
+    back_top: set.back,
+    ...(head ? { front_head: toPng(turned(head)), back_head: toPng(head) } : {}),
   };
 }
 
 // The seeded template's sample (scripts/build-bookmark-template.mjs): rows
-// of a calm sea, and one line that will not lie level with them.
+// of a calm sea, and one line that will not lie level with them. Its head
+// is the same sea close up and dark, under a black sun, with the line
+// running through.
 export const sample = {
   title: 'Moby-Dick',
   author: 'Herman Melville',
@@ -319,15 +397,29 @@ ink(false);
 line(200, 0, 107, H, 2);
 ink(true);
 disc(back ? 60 : 200, back ? 560 : 70, back ? 26 : 13);`,
+  head: `var horizon = 26;
+rect(0, horizon, W, H - horizon);
+ink(false);
+for (var k = 0; k < 4; k++) {
+  var y = horizon + 7 + 6 * k + 0.9 * k * k;
+  var points = [];
+  for (var x = -4; x <= W + 4; x += 4) points.push([x, y + (1.2 + k * 0.6) * Math.sin(x / (10 + 3 * k) + k * 1.7)]);
+  path(points, k < 2 ? 2 : 3);
+}
+fill([[212, 0], [224, 0], [214, H], [198, H]]);
+ink(true);
+line(218, 0, 206, H, 3);
+disc(58, -4, 21);`,
 };
 
 export async function sampleData() {
   const front = await draw(sample.program);
   const back = await draw(sample.program, { back: true });
-  return bookmarkData({ ...sample, front, back });
+  const head = await draw(sample.head, { h: HEAD_H });
+  return bookmarkData({ ...sample, front, back, head });
 }
 
-// ---- generate, then print ----
+// ---- generate, refine, then print ----
 
 const settings = config => ({
   title: String(config.title ?? '').trim().slice(0, 120),
@@ -338,6 +430,7 @@ const settings = config => ({
 
 const MAX_ROUNDS = 2; // revisions the art director may ask for
 const KEEP_RUNS = 3; // Generates of one book whose versions stay on the slip's page
+const KEEP_MADE = 6; // refinements of the artwork, and heads, that stay in one Generate
 // Gemini's guide for its 3 series says to leave the temperature at 1: lower
 // values can make those models loop or do worse.
 const TEMPERATURE = 1;
@@ -350,11 +443,19 @@ const DRAW_BY_MS = 46_000;
 const text = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
 // A program as the model sent it, without the fences some models add.
 const programOf = raw => text(raw?.program, MAX_PROGRAM + 200).replace(/^```[a-z]*\s*\n/i, '').replace(/\n```\s*$/, '');
-const picture = piece => ({ mimeType: 'image/png', data: toPng(unpack(piece.bits), 2).split(',')[1] });
-const drawn = piece => Boolean(piece.bits);
-const waiting = piece => !piece.bits && !piece.failed;
+// A version is a piece of artwork (a direction "d", a revision "r", the
+// owner's refinement "u") or a head ("h"), by the letter its id starts with.
+const isHead = v => v.id.startsWith('h');
+const rowsOf = v => (isHead(v) ? HEAD_H : ART_H);
+const dotsOf = v => unpack(v.bits, rowsOf(v));
+// A version as the model sees it. A head is small, so it is shown larger.
+const picture = v => ({ mimeType: 'image/png', data: toPng(dotsOf(v), isHead(v) ? 4 : 2).split(',')[1] });
+const drawn = v => Boolean(v.bits);
+const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
-const stored = ({ id, word, idea, program, bits }) => ({ id, word, idea, program, bits });
+const stored = v => (isHead(v)
+  ? { id: v.id, for: v.for, program: v.program, bits: v.bits }
+  : { id: v.id, word: v.word, idea: v.idea, program: v.program, bits: v.bits });
 
 // One LLM call, by the first of the slip's models the provider lets this
 // key use. A model it refuses (an id it does not know, or one the key has
@@ -383,12 +484,26 @@ async function ask(job, req) {
 }
 
 const byId = (cur, id) => cur.pieces.find(p => p.id === id);
-const labelOf = id => `${id.startsWith('r') ? 'Revision' : 'Direction'} ${id.slice(1)}`;
+const NAMES = { d: 'Direction', r: 'Revision', u: 'Refinement', h: 'Head' };
+const labelOf = id => `${NAMES[id[0]] ?? 'Version'} ${id.slice(1)}`;
 // Something that was asked for and is not among the versions, in a sentence
 // for the owner: the slip's page shows these.
 const lose = (cur, sentence) => {
   cur.lost = [...(cur.lost ?? []), sentence.slice(0, 240)].slice(-6);
 };
+
+// Draw a program on a field `rows` tall and measure it. The answer is the
+// field, packed, with what is wrong with it as a print, or `failed`: why
+// it cannot be used at all.
+async function attempt(program, rows) {
+  try {
+    const dots = await draw(program, { h: rows });
+    const seen = measure(dots);
+    return seen.blocked ? { failed: seen.problems.join(' ') } : { bits: pack(dots), problems: seen.problems };
+  } catch (err) {
+    return { failed: err.message };
+  }
+}
 
 // The back of a piece. A program that never reads `back` draws one face,
 // and so does one whose back fails or cannot print: its back is the front
@@ -407,18 +522,25 @@ async function backOf(piece, log) {
 
 // Draw what is written and not yet drawn, while there is time.
 async function drawPending({ ctx, cur, started }) {
-  for (const piece of cur.pieces) {
-    if (!waiting(piece) || Date.now() - started > DRAW_BY_MS) continue;
+  for (const v of [...cur.pieces, ...(cur.heads ?? [])]) {
+    if (!waiting(v) || Date.now() - started > DRAW_BY_MS) continue;
     const t = Date.now();
-    try {
-      const dots = await draw(piece.program);
-      const seen = measure(dots);
-      if (seen.blocked) piece.failed = seen.problems.join(' ');
-      else Object.assign(piece, { bits: pack(dots), problems: seen.problems });
-    } catch (err) {
-      piece.failed = err.message;
+    Object.assign(v, await attempt(v.program, rowsOf(v)));
+    ctx.log(`drew ${v.id} ${v.word ?? 'the head'} in ${Date.now() - t} ms${v.failed ? `: ${v.failed}` : ''}`);
+  }
+  if (cur.stage === 'head') {
+    const head = cur.heads?.[0];
+    if (head && drawn(head)) {
+      delete cur.repair;
+      cur.stage = 'back';
+    } else if (head?.failed) {
+      cur.heads = [];
+      if (cur.repair) { // mended once already: the piece goes without a head
+        lose(cur, `The head could not be drawn: ${head.failed}`);
+        delete cur.repair;
+        cur.stage = 'back';
+      } else cur.repair = { program: head.program, failed: head.failed };
     }
-    ctx.log(`drew ${piece.id} ${piece.word} in ${Date.now() - t} ms${piece.failed ? `: ${piece.failed}` : ''}`);
   }
   if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
     cur.back = pack(await backOf(byId(cur, cur.best), ctx.log));
@@ -427,7 +549,66 @@ async function drawPending({ ctx, cur, started }) {
 }
 
 const bookLine = set => `The book: "${set.title}"${set.author ? ` by ${set.author}` : ''}.${set.direction ? `\nThe reader asks: ${set.direction}` : ''}`;
-const cannotPrint = piece => (piece.problems?.length ? `It cannot print as it is: ${piece.problems.join(' ')}` : '');
+// What stops a version printing well, for the model. A version that is
+// kept has lost its list of problems, so it is measured again.
+const cannotPrint = (v) => {
+  const problems = v.problems ?? measure(dotsOf(v)).problems;
+  return problems.length ? `It cannot print as it is: ${problems.join(' ')}` : '';
+};
+// What a refinement answers: the owner's note, or the designer's own
+// second look when the owner gave none.
+const asked = (note, what) => (note
+  ? `The reader who will use this bookmark has looked at the ${what} and asks:\n${note}`
+  : `No one has said what to change. Look at the ${what} as an art director would: at its real size, without its explanation. Decide what is weakest in it and answer that.`);
+
+// What the designer is asked for a head of `piece`: a first one, or the
+// head `old` done again. `note` is the owner's. `repair` is an answer
+// that could not be used, with its fault.
+function headRequest(set, piece, { old, note, repair } = {}) {
+  const place = setting({ title: set.title, author: set.author, word: piece.word });
+  return {
+    schema: Program,
+    images: [picture(piece), ...(old ? [picture(old)] : [])],
+    prompt: [
+      HEAD_BRIEF,
+      HEAD_MEDIUM,
+      bookLine(set),
+      `The piece is ${piece.word} (${piece.idea}). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${piece.program}`,
+      `On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip, between the same left and right edges. The title and the author are printed in the room between them.`,
+      old ? `The second picture is the head as it is now, at four pixels to a dot. This program draws it:\n\n${old.program}` : '',
+      old ? cannotPrint(old) : '',
+      old ? asked(note, 'head') : note ? `The reader who will use this bookmark asks, of the head:\n${note}` : '',
+      repair
+        ? `You answered with the program below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or make the head another way. Return the whole program.`
+        : old
+          ? 'Revise the head to answer that. Change its program as deeply as it needs, and keep what is strong. Return the whole program.'
+          : 'Make the head for this piece, as a finished program.',
+    ].filter(Boolean).join('\n\n'),
+  };
+}
+
+// What the designer is asked to revise a piece: to answer the art
+// director's `verdict`, or the owner's `note`, or its own second look.
+function artRequest(set, piece, { verdict, note, repair } = {}) {
+  return {
+    schema: Program,
+    images: [picture(piece)],
+    prompt: [
+      BRIEF,
+      MEDIUM,
+      bookLine(set),
+      `This is your program for the piece ${piece.word} (${piece.idea}):\n\n${piece.program}`,
+      'The picture is what it draws: the front, at two pixels to a dot.',
+      cannotPrint(piece),
+      verdict
+        ? `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${verdict.weak}\nWhat to change: ${verdict.change}`
+        : asked(note, 'piece'),
+      repair
+        ? `You answered with the revision below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or revise the piece another way. Return the whole program.`
+        : `Revise the program to answer ${verdict ? 'the art director' : 'that'}. Change it as deeply as it needs, and keep what is strong. Return the whole program.`,
+    ].filter(Boolean).join('\n\n'),
+  };
+}
 
 // The next stage that needs the LLM, if its drawings are ready.
 async function think(job) {
@@ -480,22 +661,7 @@ async function think(job) {
 
   if (cur.stage === 'revise') {
     const best = byId(cur, cur.best);
-    const reply = await ask(job, {
-      schema: Program,
-      images: [picture(best)],
-      prompt: [
-        BRIEF,
-        MEDIUM,
-        book,
-        `This is your program for the piece ${best.word} (${best.idea}):\n\n${best.program}`,
-        'The picture is what it draws: the front, at two pixels to a dot.',
-        cannotPrint(best),
-        `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
-        cur.repair
-          ? `You answered with the revision below, and it could not be used: ${cur.repair.failed}\n\n${cur.repair.program}\n\nMend it, or revise the piece another way. Return the whole program.`
-          : 'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
-      ].filter(Boolean).join('\n\n'),
-    });
+    const reply = await ask(job, artRequest(set, best, { verdict: cur.verdict, repair: cur.repair }));
     cur.rival = `r${cur.rounds + 1}`;
     cur.pieces.push({ id: cur.rival, word: best.word, idea: best.idea, program: programOf(reply) });
     cur.stage = 'judge';
@@ -543,7 +709,16 @@ async function think(job) {
     cur.best = kept.id;
     delete cur.rival;
     delete cur.repair;
-    cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'back' : 'revise';
+    cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'head' : 'revise';
+    return;
+  }
+
+  if (cur.stage === 'head') {
+    if (cur.heads?.some(waiting)) return; // the next request goes on drawing
+    const best = byId(cur, cur.best);
+    const program = programOf(await ask(job, headRequest(set, best, { repair: cur.repair })));
+    if (!program) throw new Error('The model wrote no program for the head.');
+    cur.heads = [{ id: 'h1', for: best.id, program }];
   }
 }
 
@@ -553,6 +728,7 @@ function noteOf(cur) {
   if (cur.stage === 'pick') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Choosing one.`;
   if (cur.stage === 'revise') return `Chose ${byId(cur, cur.best).word}. Revising it.`;
   if (cur.stage === 'judge') return 'Revised. Judging the revision.';
+  if (cur.stage === 'head') return cur.repair ? 'The head did not draw. Mending it.' : 'Making the head.';
   if (cur.stage === 'back') return 'Finishing.';
   const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
   const lost = cur.lost?.length ? ` ${cur.lost.join(' ')}` : '';
@@ -571,7 +747,10 @@ function noteOf(cur) {
 // `past`, newest first, KEEP_RUNS runs in all; another book starts again.
 // A changed direction is the same book: it starts a new run and does not
 // take up a run left half done.
-export async function prepare({ config, state, ctx, resume }) {
+//
+// With `request` ({ part, note }) this is Refine, not Generate: see refine.
+export async function prepare({ config, state, ctx, resume, request }) {
+  if (request || (resume && state.current?.job)) return refine({ config, state, ctx, request: resume ? undefined : request });
   const set = settings(config);
   if (!set.title) throw new Error('Type a title in the settings and save.');
   const started = Date.now();
@@ -601,7 +780,7 @@ export async function prepare({ config, state, ctx, resume }) {
       pieces: [],
       rounds: 0,
       past: [
-        ...(earlier.length ? [{ run: prior.run ?? 1, pieces: earlier, best: prior.best, picked: prior.picked }] : []),
+        ...(earlier.length ? [{ run: prior.run ?? 1, pieces: earlier, heads: (prior.heads ?? []).filter(drawn).map(stored), best: prior.best, picked: prior.picked }] : []),
         ...(prior?.past ?? []),
       ].slice(0, KEEP_RUNS - 1),
       ...(prior?.word ? { last: { word: prior.word, idea: prior.idea ?? '' } } : {}),
@@ -624,6 +803,12 @@ export async function prepare({ config, state, ctx, resume }) {
         lose(cur, `The ${cur.stage === 'revise' ? 'revision' : 'judging of the revision'} did not run: ${err.message}`);
         delete cur.rival;
         delete cur.repair;
+        cur.stage = 'head';
+      } else if (kept && cur.stage === 'head') { // the piece goes without a head
+        ctx.log(`! the head failed: ${err.message}`);
+        lose(cur, `The head was not made: ${err.message}`);
+        cur.heads = [];
+        delete cur.repair;
         cur.stage = 'back';
       } else throw err;
     }
@@ -631,8 +816,17 @@ export async function prepare({ config, state, ctx, resume }) {
   }
 
   const show = byId(cur, cur.best) ?? cur.pieces.find(drawn);
+  const head = cur.heads?.find(drawn);
   const data = show
-    ? bookmarkData({ title: set.title, author: set.author, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
+    ? bookmarkData({
+      title: set.title,
+      author: set.author,
+      word: show.word,
+      number: cur.number,
+      front: unpack(show.bits),
+      back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)),
+      head: head ? dotsOf(head) : undefined,
+    })
     : undefined;
   const note = noteOf(cur);
   if (cur.stage === 'done') {
@@ -652,9 +846,11 @@ export async function prepare({ config, state, ctx, resume }) {
       idea: piece.idea,
       verdict: cur.verdict ?? null,
       pieces: cur.pieces.filter(drawn).map(stored),
+      heads: head ? [stored(head)] : [],
       best: cur.best,
       picked: cur.picked,
       shown: `${cur.run}.${cur.best}`,
+      ...(head ? { head: `${cur.run}.${head.id}` } : {}),
       past: cur.past ?? [],
       ...(cur.lost?.length ? { lost: cur.lost } : {}),
     };
@@ -670,53 +866,186 @@ export async function prepare({ config, state, ctx, resume }) {
 // The runs kept for the book, newest first: the one in hand, then the
 // earlier ones. A version's id is its run and its place in it: "2.r1".
 const runsOf = cur => [
-  { run: cur.run ?? 1, pieces: cur.pieces, best: cur.stage === 'done' ? cur.best : undefined, picked: cur.picked },
-  ...(cur.past ?? []),
+  { run: cur.run ?? 1, pieces: cur.pieces, heads: cur.heads ?? [], best: cur.stage === 'done' ? cur.best : undefined, picked: cur.picked },
+  ...(cur.past ?? []).map(r => ({ ...r, heads: r.heads ?? [] })),
 ];
 
-// The versions of the piece, for the slip's page (slips.get): every
-// direction and revision that drew, as a picture, with the one the art
-// director chose first, the one it kept, and the one on show. When
-// earlier runs are kept too, each version names its run as its group.
-// `note` is the art director's last objection when it was not satisfied,
-// and what could not be drawn or made in the latest run.
+// The artwork and the head on show, each as { ref, run, version }, or null.
+// The artwork is what the owner chose, else the piece the work has
+// reached. A choice saved before runs were numbered is an id in this run.
+// A piece made before there were heads has none.
+function onShow(cur) {
+  const run = cur.run ?? 1;
+  const runs = runsOf(cur);
+  const find = (ref, list) => {
+    const [r, id] = String(ref ?? '').split('.');
+    const from = runs.find(x => String(x.run) === r);
+    const version = from?.[list].find(v => v.id === id && drawn(v));
+    return version ? { ref: `${from.run}.${id}`, run: from, version } : null;
+  };
+  const done = cur.stage === 'done';
+  const art = done && cur.shown
+    ? (String(cur.shown).includes('.') ? cur.shown : `${run}.${cur.shown}`)
+    : `${run}.${cur.best ?? cur.pieces.find(drawn)?.id}`;
+  const made = cur.heads?.find(drawn);
+  return { art: find(art, 'pieces'), head: find(done ? cur.head : made && `${run}.${made.id}`, 'heads') };
+}
+
+// The template's data for what is on show.
+async function dataOf(cur, log) {
+  const { art, head } = onShow(cur);
+  const piece = art.version;
+  return bookmarkData({
+    title: cur.title,
+    author: cur.author,
+    word: piece.word,
+    number: cur.number,
+    front: dotsOf(piece),
+    back: await backOf(piece, log),
+    head: head ? dotsOf(head.version) : undefined,
+  });
+}
+
+// Refine: the owner's own round on what is on show, after a Generate.
+// request.part is 'art' or 'head'; request.note is what the owner wants
+// changed, and may be empty. The designer revises that version's program
+// (or makes a first head for a piece that has none), and what it draws
+// becomes one more version, put on show. Nothing else changes: a new
+// head keeps the artwork, and a new artwork keeps the head.
+//
+// state.current.job is the work in hand: the request, then the program
+// that was written. One request writes it, draws it and shows it when
+// there is time; `more` has the page call again when there is not. A
+// program that cannot be used goes back to the designer once.
+async function refine({ config, state, ctx, request }) {
+  const started = Date.now();
+  const cur = structuredClone(state.current ?? {});
+  if (cur.stage !== 'done' || !Array.isArray(cur.pieces) || !cur.pieces.every(p => p.id)) throw new Error('Generate a design first.');
+  if (request) {
+    if (!['art', 'head'].includes(request.part)) throw new Error('That cannot be refined.');
+    cur.job = { part: request.part, note: text(request.note, 300) };
+  }
+  const j = cur.job;
+  if (!j) throw new Error('Nothing is being refined. Select the key again.');
+  delete j.slow;
+  cur.heads ??= [];
+  for (const r of cur.past ?? []) r.heads ??= [];
+  const on = onShow(cur);
+  if (!on.art) throw new Error('The version on show is not there. Generate again.');
+  const piece = on.art.version;
+  const head = j.part === 'head';
+  const old = head ? on.head?.version : piece;
+  const what = head ? 'head' : 'artwork';
+  const set = { ...settings(config), title: cur.title, author: cur.author };
+
+  if (!j.added && !j.program && Date.now() - started < CALL_BY_MS) {
+    // The art director's doubts stand in for a note on the piece it judged.
+    const verdict = !head && !j.note && on.art.ref === `${cur.run}.${cur.best}` && cur.verdict && !cur.verdict.good && cur.verdict.weak ? cur.verdict : undefined;
+    try {
+      const reply = await ask({ ctx, set, cur: j }, head
+        ? headRequest(set, piece, { old, note: j.note, repair: j.repair })
+        : artRequest(set, piece, { verdict, note: j.note, repair: j.repair }));
+      j.program = programOf(reply);
+      if (!j.program) throw new Error('The model wrote no program. Try again.');
+    } catch (err) {
+      if (!/timed out/.test(err.message) || j.thinking === 'low') throw err;
+      j.thinking = 'low'; // the same call again, with less thinking
+      j.slow = true;
+    }
+  }
+
+  if (!j.added && j.program && Date.now() - started <= DRAW_BY_MS) {
+    const made = await attempt(j.program, head ? HEAD_H : ART_H);
+    const fault = made.failed ?? (old && j.program === old.program ? 'It is the same program as before.' : '');
+    ctx.log(`refine ${what}: ${fault || 'drew'}`);
+    if (fault && j.repair) throw new Error(`The ${what} was not ${old ? 'refined' : 'made'}: ${fault}`);
+    if (fault) { // back to the designer once, with the fault
+      j.repair = { program: j.program, failed: fault };
+      delete j.program;
+    } else {
+      // The new version joins the run of the artwork on show.
+      const list = head ? on.art.run.heads : on.art.run.pieces;
+      const letter = head ? 'h' : 'u';
+      const id = `${letter}${1 + Math.max(0, ...list.filter(v => v.id[0] === letter).map(v => Number(v.id.slice(1)) || 0))}`;
+      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits } : { id, word: piece.word, idea: piece.idea, program: j.program, bits: made.bits });
+      const ref = `${on.art.run.run}.${id}`;
+      if (head) cur.head = ref;
+      else cur.shown = ref;
+      // Only so many stay: the oldest that is not on show goes.
+      const kind = list.filter(v => v.id[0] === letter);
+      if (kind.length > KEEP_MADE) list.splice(list.indexOf(kind.find(v => v.id !== id)), 1);
+      j.added = `${old ? 'Refined' : 'Made'} the ${what}. See the preview.${made.problems.length ? ` It may print badly: ${made.problems.join(' ')}` : ''}`;
+    }
+  }
+
+  let data;
+  let note = j.slow ? 'Gemini was slow. Trying again with less thinking.' : j.repair && !j.program ? `The ${what} did not draw. Mending it.` : 'Drawing.';
+  if (j.added && Date.now() - started <= DRAW_BY_MS) {
+    data = await dataOf(cur, ctx.log);
+    note = `${j.added}${j.out?.length ? ` Made by ${j.by || 'the default model'}: ${j.out.join(' and ')} did not answer.` : ''}`;
+    delete cur.job;
+  }
+  return { state: { ...state, current: cur }, ...(data ? { data } : {}), more: Boolean(cur.job), note };
+}
+
+// The versions, for the slip's page (slips.get): every direction, revision
+// and refinement that drew, as a picture, with the one the art director
+// chose first, the one it kept, and the one on show; then the heads, as
+// a set of their own. When earlier runs are kept too, each set names its
+// run. `refine` lists what the owner may ask to have refined now, each
+// with the legend of its key. `note` is the art director's last objection
+// when it was not satisfied, and what could not be drawn or made in the
+// latest run.
 export function choices({ state }) {
   const cur = state?.current;
   if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
   const done = cur.stage === 'done';
-  const run = cur.run ?? 1;
-  // On show: what the owner chose, else the piece the work has reached.
-  // A choice saved before runs were numbered is an id in this run.
-  const fallback = `${run}.${cur.best ?? cur.pieces.find(drawn)?.id}`;
-  const shown = done && cur.shown ? (String(cur.shown).includes('.') ? cur.shown : `${run}.${cur.shown}`) : fallback;
+  const on = onShow(cur);
   const runs = runsOf(cur).filter(r => r.pieces.some(drawn));
-  const items = runs.flatMap(r => r.pieces.filter(drawn).map(p => ({
-    id: `${r.run}.${p.id}`,
-    label: labelOf(p.id),
-    status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
-    image: toPng(unpack(p.bits)),
-    shown: `${r.run}.${p.id}` === shown,
-    ...(runs.length > 1 ? { group: `Generate ${r.run}` } : {}),
-  })));
+  const several = runs.length > 1;
+  const items = runs.flatMap(r => [
+    ...r.pieces.filter(drawn).map(p => ({
+      id: `${r.run}.${p.id}`,
+      label: labelOf(p.id),
+      status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
+      image: toPng(dotsOf(p)),
+      shown: `${r.run}.${p.id}` === on.art?.ref,
+      ...(several ? { group: `Generate ${r.run}` } : {}),
+    })),
+    ...r.heads.filter(drawn).map(h => ({
+      id: `${r.run}.${h.id}`,
+      label: labelOf(h.id),
+      status: '',
+      image: toPng(dotsOf(h)),
+      height: HEAD_H,
+      shown: `${r.run}.${h.id}` === on.head?.ref,
+      group: several ? `Generate ${r.run}, heads` : 'Heads',
+    })),
+  ]);
+  const refine = done && on.art
+    ? [{ id: 'art', label: 'Refine artwork' }, { id: 'head', label: on.head ? 'Refine head' : 'Make head' }]
+    : [];
   const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak ? `The art director's doubts: ${cur.verdict.weak}` : '';
   const note = [doubts, ...(cur.lost ?? [])].filter(Boolean).join(' ');
-  return { items, ...(note ? { note } : {}) };
+  return { items, ...(refine.length ? { refine } : {}), ...(note ? { note } : {}) };
 }
 
-// Put another version on show (slips.choose): it becomes the template's
-// stored sample, so the preview shows it and Print prints it.
+// Put another version on show (slips.choose): an artwork or a head. What
+// is on show becomes the template's stored sample, so the preview shows
+// it and Print prints it. The other of the two stays as it was.
 export async function choose({ state, ctx, choice }) {
   const cur = state?.current;
-  const [run, id] = String(choice).split('.');
+  const [run, id = ''] = String(choice).split('.');
   const from = Array.isArray(cur?.pieces) ? runsOf(cur).find(r => String(r.run) === run) : null;
-  const piece = from?.pieces.find(p => p.id === id && drawn(p));
-  if (!piece) throw new Error('That version is not there. Generate again.');
+  const head = id.startsWith('h');
+  const version = (head ? from?.heads : from?.pieces)?.find(v => v.id === id && drawn(v));
+  if (!version) throw new Error('That version is not there. Generate again.');
   if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
-  const data = bookmarkData({ title: cur.title, author: cur.author, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
-  return { state: { ...state, current: { ...cur, shown: `${from.run}.${piece.id}` } }, data };
+  const next = { ...cur, [head ? 'head' : 'shown']: `${from.run}.${id}` };
+  return { state: { ...state, current: next }, data: await dataOf(next, ctx.log) };
 }
 
-// Print: the template with its stored sample, which is the piece on show.
+// Print: the template with its stored sample, which is what is on show.
 export async function run({ state, ctx }) {
   if (!state.current) throw new Error('Generate a design first.');
   const tpl = await ctx.getTemplate(templates[0]);

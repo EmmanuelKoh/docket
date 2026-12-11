@@ -153,10 +153,13 @@ that book.
 - Generate makes a piece and shows it in the preview. It prints nothing.
 - Each Generate makes a new piece. For the same book, it asks Gemini for
   other directions.
+- Each piece has artwork and a head. The head is a strip of artwork at the
+  top of each face. Only the head shows while the book is closed.
 - Print prints what the preview shows. It does not call Gemini.
-- The Versions plate shows each direction and each revision. Select a
-  version to put it in the preview.
-- Generate needs `GEMINI_API_KEY`.
+- The Versions plate shows each direction, each revision and each head.
+  Select a version to put it in the preview.
+- The Refine keys make the artwork or the head again, to your note.
+- Generate and the Refine keys need `GEMINI_API_KEY`.
 
 To print a bookmark:
 
@@ -168,8 +171,10 @@ To print a bookmark:
 5. Look at the preview at the top of the page.
 6. Look at the versions below the keys. To use a different version,
    select it.
-7. Select Generate again for different pieces.
-8. Select Print.
+7. To change the artwork or the head, type a note and select its Refine
+   key. The note is optional.
+8. Select Generate again for different pieces.
+9. Select Print.
 
 Generate saves the settings before it starts. Use Save to change a
 setting without a new piece.
@@ -200,40 +205,78 @@ title of the book and the pictures.
    picture.
 5. The art director compares the two pictures and chooses one.
 6. If the art director is not satisfied, steps 4 and 5 occur one more time.
+7. The designer makes the head for the picture that the art director
+   kept. The head is a second program.
 
 If a revision does not run, prints worse or changes nothing, the designer
-gets the fault and tries one more time.
+gets the fault and tries one more time. The same applies to a head that
+does not run.
 
 The preview shows the result of each step, and the status line names the
-step. A Generate makes four to six calls to Gemini, and eight at most.
+step. A Generate makes five to seven calls to Gemini, and ten at most.
 
-When the plugin cannot draw a direction or use a revision, the status
-line and the Versions plate tell you the cause.
+When the plugin cannot draw a direction, use a revision or make a head,
+the status line and the Versions plate tell you the cause. A piece that
+has no head prints with a rule in its place.
 
 The art director does not read the notes of the designer. Thus a piece
 cannot pass because of its explanation. If the art director is not
 satisfied at the end, the status line gives its last objection. Select
-Generate again for a different piece.
+Generate again for a different piece, or refine this one.
+
+The instructions for the head tell Gemini what the head is for. It is a
+second, small picture that answers the artwork. A reader must be able to
+recognize it on the closed book. It is not an icon and not a strip of
+texture.
+
+### Refine
+
+Refine is your own step after a Generate. It changes one part of the
+version that the preview shows.
+
+- Refine artwork: the designer changes the program of the artwork. The
+  head stays.
+- Refine head: the designer changes the program of the head. The artwork
+  stays.
+- Type what to change in the Note field. The designer gets your words.
+- If the Note field is empty, the designer finds the weakest part and
+  changes that. For the picture that the art director kept, the designer
+  answers the art director's last objection.
+- The result is a new version, and the preview shows it. The other
+  versions stay.
+- A piece with no head has a Make head key in place of Refine head.
+
+One Refine is one call to Gemini. If the new program does not run, the
+designer gets the fault and tries one more time. That is a second call.
+If the second program also fails, the status line tells you the cause and
+the preview does not change.
+
+The plugin keeps six refinements and six heads for each Generate. When
+there are more, the oldest one that is not shown goes.
 
 ### Versions
 
-The Versions plate keeps each direction and each revision that the
-plugin drew. It keeps the versions of the last three Generates for the
-same book, with the newest first. Each set has the number of its
-Generate. A book is its title and its author. A different book starts a
-new list.
+The Versions plate keeps each direction, revision and refinement that
+the plugin drew, and each head. It keeps the versions of the last three
+Generates for the same book, with the newest first. Each set has the
+number of its Generate. A book is its title and its author. A different
+book starts a new list.
 
 - Chosen: the direction that the art director chose.
 - Kept: the version that the art director kept at the end.
-- Shown: the version that the preview shows and that Print prints.
+- Shown: the artwork or the head that the preview shows and that Print
+  prints.
 
-Select a version to show it. The art director's last objection stays
-below the versions.
+Select a version to show it. The heads are a set of their own: you
+select the artwork and the head separately, and each one stays when you
+change the other. The art director's last objection stays below the
+versions.
 
-![The Versions plate after two Generates for one book: two rows of five small pieces of paper, named Generate 2 and Generate 1, each with three directions and two revisions and the words Chosen, Kept or Shown under some of them](images/bookmark-versions.jpg)
+![The Versions plate after one Generate and two refinements: a row of six small pieces of paper with three directions, two revisions and one refinement, a set named Heads with two strips, the words Chosen, Kept or Shown under some of them, then a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)
 
-The picture is from a test in which a script gave the same trial programs
-for each Generate, so the two sets are the same. Gemini did not make them.
+The picture is from a test in which a script answered in place of Gemini,
+with trial programs and two heads that were made by hand. Gemini did not
+make them.
 
 If you select Print while Generate works, the plugin prints the version
 that the preview shows at that time. Generate continues.
@@ -247,7 +290,8 @@ than 60% black, lone dots, and a texture that is too fine.
 
 A program is JavaScript that Gemini wrote. It draws on a field of 248 by
 640 dots with a small kit: lines, shapes, cuts, masks, hatching, textures
-of dots, chance and noise. `plugins/bookmark-kit.js` has the kit.
+of dots, chance and noise. `plugins/bookmark-kit.js` has the kit. The
+program of a head draws with the same kit on a field of 248 by 56 dots.
 
 The plugin does not trust the program. It runs the program in QuickJS, a
 JavaScript engine that is compiled to WebAssembly:
@@ -271,8 +315,9 @@ Gemini refuses all the models, the plugin uses `GEMINI_MODEL`. The status
 line then names the model that made the piece.
 
 - A key on the free tier cannot use `gemini-3.1-pro-preview`. It can use
-  `gemini-3.6-flash`, with a small number of requests each day. Google AI
-  Studio shows the limits of your key.
+  `gemini-3.6-flash`, with a small number of requests each day. A
+  Generate uses five to ten of them, and a Refine uses one or two. Google
+  AI Studio shows the limits of your key.
 - A key on a paid tier uses `gemini-3.1-pro-preview`. One Generate costs
   approximately 20 to 60 US cents. Most of the cost is for thinking.
 
@@ -308,12 +353,16 @@ The three directions and the kept piece of two trials:
 
 ### The print
 
-The front of the bookmark has the title and the author above the artwork.
-The back has the word, the artwork again and the title at the foot. On
-each face the artwork is in the middle of the space below the text. A
-short code for the title is on the tab.
+Each face starts at the fold with the head, a strip 7 mm tall. Below the
+head, the front has the title and the author above the artwork. The back
+has the word, the artwork again and the title at the foot. On each face
+the artwork is in the middle of the space below the text. A short code
+for the title is on the tab.
 
-![The front and the back of four bookmarks, side by side. Each front has the title and the author above the artwork. Each back has one word above the artwork and the title at the foot](images/bookmark-faces.jpg)
+![The front and the back of three bookmarks, side by side. Each face has a strip of artwork at its top. Under it, each front has the title and the author above the artwork, and each back has one word above the artwork and the title at the foot](images/bookmark-faces.jpg)
+
+The heads in this picture were made by hand to test the layout. Gemini
+did not make them.
 
 The plugin prints with the Folded Bookmark template. Generate stores the
 design as the sample data of that template.
@@ -355,12 +404,14 @@ export const templates = ['My Template'];      // seeded from reference/*-templa
 export const configLabels = { someKey: 'label' };
 
 // Scheduled: one unit of work per due tick. With no schedule: one print on request.
-// Optional with a run on request: export async function prepare({ config, state, ctx, resume })
+// Optional with a run on request: export async function prepare({ config, state, ctx, resume, request })
 // returns { state, data?, more?, note? }: what the next run prints, shown in the slip's preview.
 // more: true asks Generate to call again with resume: true, for the next step. note is a
-// sentence for the status line.
-// Optional with prepare: export function choices({ state }) returns { items, note? }, the
-// versions of what it prepared ({ id, label, status, image, shown }), and
+// sentence for the status line. request ({ part, note }) asks to refine one part of what
+// was prepared: part is an id from choices().refine, note is the owner's words.
+// Optional with prepare: export function choices({ state }) returns { items, refine?, note? }:
+// the versions of what it prepared ({ id, label, status, image, shown, group?, height? })
+// and the parts it can refine now ({ id, label }, one key each), and
 // export async function choose({ config, state, ctx, choice }) returns { state, data }
 // for the version to show.
 export async function run({ config, state, ctx }) {

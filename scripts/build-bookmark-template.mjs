@@ -6,9 +6,11 @@
 // half is printed: the front face upside down at the head, the back face
 // below it, then the tab. The right half stays blank and folds inside.
 // The front carries the title and the author over the artwork; the back
-// carries the word, the artwork again and the title at its foot. A rule
-// stands at the head and the foot of each face. The code for the title is
-// on the tab only.
+// carries the word, the artwork again and the title at its foot. Each face
+// starts at the fold with its head, a strip of artwork that is all that
+// shows while the book is closed. A face with no head has a rule there.
+// A rule stands at the foot of each face. The code for the title is on
+// the tab only.
 import fs from 'node:fs';
 import { FACE as F, sampleData } from '../plugins/bookmark.js';
 
@@ -24,6 +26,11 @@ const SMALL = 'text-shadow:0.5px 0 0 #000';
 // A rule across a face, on the edges of the artwork's field.
 const rule = top => `<div style="display:flex;position:absolute;left:${F.edge}px;top:${top}px;width:${F.wide}px;height:2px;background:#000"></div>`;
 
+// The head of a face: its strip of artwork from the fold when the data has
+// one (bookmarkData), else the rule. `top` is the strip's top in the print.
+const head = (name, top) => `{% if ${name} != blank %}<img src="{{ ${name} }}" width="${F.wide}" height="${F.head}" style="position:absolute;left:${F.edge}px;top:${top}px;width:${F.wide}px;height:${F.head}px" />{% endif %}`;
+const headRule = name => `{% if ${name} == blank %}${rule(F.rule)}{% endif %}`;
+
 // The artwork has no fixed place: the data gives its top on each face
 // (bookmarkData), and data from before it did puts it where it used to be.
 const template = `<div style="display:flex;position:relative;width:576px;height:${2 * FACE + 128}px;background:#fff;color:#000;font-family:Sans">
@@ -32,7 +39,7 @@ const template = `<div style="display:flex;position:relative;width:576px;height:
   <div style="display:flex;position:absolute;left:287px;top:${2 * FACE - 14}px;width:2px;height:14px;background:#000"></div>
 
   <div style="display:flex;position:absolute;left:0;top:0;width:256px;height:${FACE}px;transform:rotate(180deg)">
-    ${rule(F.rule)}
+    ${headRule('front_head')}
     <div style="display:flex;flex-direction:column;position:absolute;left:${F.edge}px;top:${F.text}px;width:${F.wide}px">
       <div style="display:flex;width:${F.wide}px;font-family:Serif;font-size:{{ title_size }}px;line-height:1.16">{{ title }}</div>
       {% if author != blank %}<div style="display:flex;width:${F.wide}px;font-size:16px;line-height:1.2;margin-top:9px;${SMALL}">{{ author }}</div>{% endif %}
@@ -43,11 +50,13 @@ const template = `<div style="display:flex;position:relative;width:576px;height:
     <div style="display:flex;position:absolute;left:219px;top:1042px;width:2px;height:12px;background:#000"></div>
   </div>
   <img src="{{ front_art }}" width="248" height="640" style="position:absolute;left:${F.edge}px;top:{{ front_top | default: ${FACE - 934} }}px;width:248px;height:640px" />
+  ${head('front_head', FACE - F.head)}
 
   ${dashes(0, FACE - 1, 18)}
 
   <div style="display:flex;position:absolute;left:0;top:${FACE}px;width:256px;height:${FACE}px">
-    ${rule(F.rule)}
+    ${headRule('back_head')}
+    ${head('back_head', 0)}
     <div style="display:flex;position:absolute;left:${F.edge}px;top:${F.text}px;font-size:{{ concept_size }}px;font-weight:700">{{ concept }}</div>
     <img src="{{ back_art }}" width="248" height="640" style="position:absolute;left:${F.edge}px;top:{{ back_top | default: 294 }}px;width:248px;height:640px" />
     ${rule(F.foot)}
