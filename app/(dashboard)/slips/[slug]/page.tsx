@@ -94,7 +94,7 @@ export default async function SlipPage({
         <Plate seam className="sl-front">
           {about ? <Note>{about}</Note> : null}
           {system ? (
-            <PrintTestButton slug={slip.slug} />
+            <PrintTestButton slug={slip.slug} run={slip.onRequest} />
           ) : (
             <PrintTestButton slug={slip.slug}>
               <DeleteTemplateButton name={slip.slug}>

@@ -131,6 +131,7 @@ describe('tracked tree', () => {
       .filter((f) => !f.startsWith('.'))
       .sort();
     expect(files).toEqual([
+      'bookmark-templates.json',
       'brief-templates.json',
       'photo-templates.json',
       'starter-templates.json',

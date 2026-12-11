@@ -51,6 +51,8 @@ export type Slip = {
   // system slips only:
   enabled?: boolean;
   passive?: boolean;
+  /** Prints when its owner asks: its page has a Print key (slips.run) */
+  onRequest?: boolean;
   scheduleType?: 'every' | 'at' | null;
   scheduleEvery?: string;
   scheduleAt?: string;
@@ -79,6 +81,7 @@ type SlipModule = {
   templates: string[];
   configLabels: Record<string, string>;
   scheduled: boolean;
+  onRequest?: boolean;
 };
 
 type PluginRecord = {
@@ -237,7 +240,8 @@ export function systemSlip(
   },
   versions: Versions = new Map(),
 ): Slip {
-  const passive = !module.scheduled; // push-driven: runs on message
+  const passive = !module.scheduled; // runs on a message, or on request
+  const onRequest = !!module.onRequest;
   const schedule = record.schedule || {};
   const templates = module.templates;
   const primary = templates[0] || null;
@@ -252,6 +256,7 @@ export function systemSlip(
     thumb: thumbSrc(primary, primary ? versions.get(primary) : null),
     enabled: !!record.enabled,
     passive,
+    onRequest,
     scheduleType: passive ? null : schedule.at ? 'at' : 'every',
     scheduleEvery: schedule.every != null ? String(schedule.every) : '',
     scheduleAt: schedule.at ?? '',
@@ -259,18 +264,22 @@ export function systemSlip(
     runLabel: runLabel({ module, record }),
     nextRunText: !record.enabled
       ? '—'
-      : passive
-        ? 'on message'
-        : Number.isFinite(record.nextDueAt as number)
-          ? untilText(record.nextDueAt as number)
-          : '—',
+      : onRequest
+        ? 'on request'
+        : passive
+          ? 'on message'
+          : Number.isFinite(record.nextDueAt as number)
+            ? untilText(record.nextDueAt as number)
+            : '—',
     lastRunText: record.lastError
       ? `${record.lastError} · ${agoText(record.lastErrorAt)}`
       : record.lastRunAt
-        ? `${passive ? 'last message' : 'ran'} ${agoText(record.lastRunAt)}`
-        : passive
-          ? 'no messages yet'
-          : 'never run',
+        ? `${onRequest ? 'printed' : passive ? 'last message' : 'ran'} ${agoText(record.lastRunAt)}`
+        : onRequest
+          ? 'not printed yet'
+          : passive
+            ? 'no messages yet'
+            : 'never run',
     lastRunRed: !!record.lastError,
     fields: configFields(record.config, module.configLabels),
     state: record.state || {},

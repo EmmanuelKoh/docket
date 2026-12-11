@@ -151,8 +151,8 @@ Red appears ONLY as (the red rules):
 3. failures and error text, and the FAILED stamp;
 4. waiting jobs: the "N waiting" link on Home;
 5. the print key: the one red key in a well, always last, on the key
-   that commits a print (Print test, the Studio's Print, Photo's Print,
-   History's Reprint, Tape's Print take);
+   that commits a print (Print test, a slip's Print, the Studio's Print,
+   Photo's Print, History's Reprint, Tape's Print take);
 6. the red dot on Photo's Capture release (a fixed part of that part);
 7. live audio that is running: the Tape tool's REC word and the lit LED
    in its Record key's legend strip while the mic records, and its
@@ -507,8 +507,9 @@ Slip page: one machine body. Nothing sits loose on the mat.
   lamp have their own row and the title is under them.
 - The front plate has the description at the left (for a template slip,
   "Edited today") and the key well at the right, the red Print test key
-  last. A template slip's well also has Edit (opens it in the Studio)
-  and Delete. The status line prints at the left of the well ("Sent to
+  last. A slip that prints on request has a red Print key in its place:
+  it runs the slip with its saved settings. A template slip's well also
+  has Edit (opens it in the Studio) and Delete. The status line prints at the left of the well ("Sent to
   the printer.", or the error in red).
 - Delete has two steps. Delete asks on the status line ("Delete this
   template? Press Delete again."). Keep then takes the place of Delete
