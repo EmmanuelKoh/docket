@@ -82,7 +82,9 @@
 //   thinking     how much the designer thinks before it answers: low,
 //                medium or high. Thinking is billed as output and is most
 //                of what a Generate costs. The art director and the head
-//                always think at low.
+//                think at low. With "default" no call names a level and
+//                each model thinks as it does by itself, which for a light
+//                model is the least and for the strongest is the most.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
@@ -494,13 +496,20 @@ const settings = config => ({
   author: String(config.author ?? '').trim().slice(0, 80),
   direction: String(config.direction ?? '').trim().slice(0, 300),
   models: String(config.geminiModel ?? '').split(',').map(m => m.trim()).filter(Boolean).slice(0, 4),
-  thinking: LEVELS.includes(String(config.thinking ?? '').trim().toLowerCase()) ? String(config.thinking).trim().toLowerCase() : 'medium',
+  ...thinkingOf(config.thinking),
 });
 // The thinking levels that every Gemini of the list takes. The designer's
-// is the owner's setting. The art director and the head think at the
-// lowest: they look and say a sentence, or draw 56 rows.
+// is the owner's setting (`thinking`). The art director and the head think
+// at the lowest (`least`): they look and say a sentence, or draw 56 rows.
+// With the setting "default" no call names a level, and each model thinks
+// as much as it does by itself: for a light model that is less than low.
 const LEVELS = ['low', 'medium', 'high'];
 const LEAST = 'low';
+function thinkingOf(setting) {
+  const asked = String(setting ?? '').trim().toLowerCase();
+  if (asked === 'default') return { thinking: '', least: '' };
+  return { thinking: LEVELS.includes(asked) ? asked : 'medium', least: LEAST };
+}
 
 const MAX_ROUNDS = 2; // revisions the art director may ask for
 const KEEP_RUNS = 3; // Generates of one book whose versions stay on the slip's page
@@ -785,7 +794,7 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
   const place = setting({ title: set.title, author: set.author, word: piece.word });
   return {
     schema: HeadProgram,
-    thinking: LEAST,
+    thinking: set.least,
     images: [picture(piece), ...(old ? [picture(old)] : [])],
     prompt: [
       HEAD_BRIEF,
@@ -896,7 +905,7 @@ async function think(job) {
     for (const p of cur.pieces) if (p.failed) lose(cur, `${labelOf(p.id)} did not draw: ${p.failed}`);
     const reply = await ask(job, {
       schema: Verdict,
-      thinking: LEAST,
+      thinking: set.least,
       images: shown.map(picture),
       prompt: [
         DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
@@ -949,7 +958,7 @@ async function think(job) {
     else {
       const reply = await ask(job, {
         schema: Verdict,
-        thinking: LEAST,
+        thinking: set.least,
         images: [picture(best), picture(rival)],
         prompt: [
           DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,

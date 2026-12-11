@@ -1414,6 +1414,19 @@ describe('the bookmark module', () => {
       expect(calls('write')[0].thinking).toBe(level);
     }
 
+    // "default": no call names a level, and each model thinks as it does
+    // by itself; only a slow call still asks for less
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
+    await generate({}, { ...config, thinking: ' Default ' });
+    expect(calls().map((req) => req.thinking)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
     // the slip's own list starts with the model that a free key can use
     const module = await import('@/plugins/bookmark.js');
     expect(module.defaults.config).toMatchObject({

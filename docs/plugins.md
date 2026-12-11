@@ -189,7 +189,7 @@ Generate to start again.
 | author | `author` | The author of the book |
 | direction | `direction` | What you want of the piece, in your words |
 | gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-4-hydrogen, gemini-3.6-flash` |
-| designer thinking | `thinking` | How much the designer thinks before it answers: `low`, `medium` or `high`. The default is `medium`. More thinking costs more |
+| designer thinking | `thinking` | How much the designer thinks before it answers: `low`, `medium` or `high`. The default is `medium`. More thinking costs more. With `default`, the plugin does not tell Gemini how much to think |
 
 ### How Generate works
 
@@ -377,6 +377,11 @@ much to think in each call:
 - The art director and the designer of the head think at `low`.
 - After a call that takes more than 45 seconds, each call in the same
   Generate or Refine thinks at `low`.
+
+A light model such as `gemini-3.1-flash-lite` thinks less than `low` when
+it gets no level. For such a model, set "designer thinking" to `default`.
+Do not use `default` with `gemini-4-hydrogen`, which then thinks at its
+highest usual level.
 
 If a model refuses the level, the plugin sends it in capital letters,
 and then not at all. In the last case the status line tells you that
