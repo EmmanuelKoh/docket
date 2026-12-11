@@ -47,6 +47,7 @@ const nextConfig = {
     '/api/templates/thumb': ['./render/fonts/**'],
     '/api/jobs/reprint': ['./render/fonts/**'],
     '/api/slips/print-test': ['./render/fonts/**'],
+    '/api/slips/run': ['./render/fonts/**'],
   },
   // The kit's sprites (public/hardware/*.png) are cached for good: a page
   // load then sends no request for them, and each request counts against

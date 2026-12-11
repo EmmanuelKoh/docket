@@ -35,9 +35,10 @@ and it throws on some things browsers tolerate.
 3. Inline styles only (`style="..."`). No `<style>` blocks, no classes.
 4. Root element: `display:flex;flex-direction:column;width:576px;
    background:#fff;color:#000` plus padding (24px is the house margin).
-5. Fonts: `font-family:Sans` or `font-family:Mono` and nothing else
-   (DejaVu, bundled). Weights 400 and 700 only; bold is
-   `font-weight:700`. Asking for any other family silently falls back.
+5. Fonts: `font-family:Sans`, `font-family:Mono` or `font-family:Serif`
+   and nothing else (DejaVu, bundled). Sans and Mono have weights 400 and
+   700; bold is `font-weight:700`. Serif has weight 400 only. Asking for
+   any other family silently falls back.
 6. Height: content taller than 2400px is cut off. That is roughly 30cm
    of paper; receipts should not get near it.
 
@@ -163,7 +164,7 @@ rounds of size adjustments after the first physical print.
 | `template built more than 10,000,000 items` | a loop range, a capture or a filter's result is too big, or a filter reads a long property on many items |
 | `template filled in to more than 5,000,000 characters` | the output is too long, often a loop that prints a big block many times |
 | everything in one column, no side-by-side | missing `flex-direction:row` or grid/float that got ignored |
-| wrong font, ignored bold | font family other than Sans/Mono, or a numeric weight other than 400/700 |
+| wrong font, ignored bold | font family other than Sans/Mono/Serif, a numeric weight other than 400/700, or bold Serif |
 | bottom of receipt missing | content taller than 2400px |
 | an SVG image prints blank | it points outside itself (an `href`, `url()`, `@import` or entity that is not `#name` or `data:`), or it is gzip |
 | gray text looks moth-eaten | small type over gray; make text black and bigger |

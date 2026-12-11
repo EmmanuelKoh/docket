@@ -1,7 +1,8 @@
 # Plugins
 
-A plugin is the code behind a slip that prints on its own, on a schedule or
-when a message arrives. DOCKET has three, listed in `plugins/index.js`.
+A plugin is the code behind a slip that prints on a schedule, when a
+message arrives, or when you ask. DOCKET has four, listed in
+`plugins/index.js`.
 
 ## How plugins run
 
@@ -16,6 +17,9 @@ the plugins that are due.
   runs again 90 seconds later.
 - If the printer was off at a run time, the plugin runs once, late. Missed
   runs do not pile up.
+- A plugin with a `run`, no schedule and no messages prints on request.
+  Its slip page has a Print key in place of Print test. Print runs the
+  plugin once with the saved settings.
 
 ## Morning brief (`morning-brief`)
 
@@ -134,6 +138,46 @@ gets a message that arrives while its conversation is open. It sends
 contact names in place of phone numbers, and it sends a failed message
 again. See [android-forwarder/README.md](../android-forwarder/README.md).
 
+## Bookmark (`bookmark`)
+
+Prints a bookmark for a book that you name. Gemini chooses one word for
+the book and a line drawing that fits the word.
+
+- The plugin has no schedule. It prints when you select Print on its slip
+  page.
+- Gemini chooses one of four drawings and four numbers that shape it. The
+  plugin makes the drawing. Gemini writes no drawing code.
+- The plugin keeps each design. The same title, author and direction
+  print the same drawing, and a second print does not call Gemini.
+- It needs `GEMINI_API_KEY` for the first print of each book.
+
+To print a bookmark:
+
+1. Open the Bookmark slip page.
+2. Type the title of the book. The author and the direction are optional.
+3. Select Save.
+4. Select Print.
+
+| Setting | Key | What it does |
+|---|---|---|
+| title | `title` | The title of the book. Print fails without it |
+| author | `author` | The author of the book |
+| direction | `direction` | What the drawing must show, in your words |
+
+The strip is 300 mm long. Only its left half is printed. To make the
+bookmark:
+
+1. Cut along the thin line at the head of the strip.
+2. Fold the strip down its length, with the print on the outside.
+3. Cut the two shoulders beside the tab.
+4. Cut the slit on its line, through both layers.
+5. Fold the strip across at the dashed line, with the print on the
+   outside.
+6. Bring the tab around the foot of the front face, and push it into the
+   slit.
+
+The bookmark is 36 mm wide and 140 mm long.
+
 ## Write a plugin
 
 A plugin is a module in `plugins/`, listed in `plugins/index.js`:
@@ -142,12 +186,12 @@ A plugin is a module in `plugins/`, listed in `plugins/index.js`:
 export const id = 'my-plugin';
 export const meta = { title: 'My plugin', description: '...', category: 'daily' };
 // schedule: { every: seconds }, or { at: 'HH:MM', timezone: 'America/New_York' }.
-// No schedule: the plugin never runs on the tick.
+// No schedule: the plugin never runs on the tick. With run(), it prints on request.
 export const defaults = { enabled: false, schedule: { every: 60 }, config: {} };
 export const templates = ['My Template'];      // seeded from reference/*-templates.json
 export const configLabels = { someKey: 'label' };
 
-// Scheduled: one unit of work per due tick.
+// Scheduled: one unit of work per due tick. With no schedule: one print on request.
 export async function run({ config, state, ctx }) {
   return { state };
 }

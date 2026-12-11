@@ -7,7 +7,8 @@ this file lists with each one's copyright lines.
 ## DejaVu fonts
 
 - Files: `render/fonts/DejaVuSans.ttf`, `render/fonts/DejaVuSans-Bold.ttf`,
-  `render/fonts/DejaVuSansMono.ttf`, `render/fonts/DejaVuSansMono-Bold.ttf`.
+  `render/fonts/DejaVuSansMono.ttf`, `render/fonts/DejaVuSansMono-Bold.ttf`,
+  `render/fonts/DejaVuSerif.ttf`.
 - Source: DejaVu fonts 2.37, unmodified.
   <https://github.com/dejavu-fonts/dejavu-fonts>
 - Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera

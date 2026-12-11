@@ -179,7 +179,7 @@ and write is scoped to the signed-in owner.
 | Page | What it does |
 |------|--------------|
 | Home | Today's receipts at full size, newest first, under the printer's front edge. The printer's state and the jobs waiting. Each slip with its next run and its on/off switch |
-| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings |
+| Slips | Every plugin and stored template as a row with a small preview, grouped by category; a plugin's row has its on/off switch. A slip's page shows the receipt at full size with Print test, and for a plugin the switch, schedule and settings. A plugin that prints on request has Print in place of Print test |
 | Studio (`/studio`) | Template editor with a live preview from the real renderer, Save, Delete and Print. Reached from a slip or "New template" |
 | Photo | Upload or shoot a picture, adjust it against a live dithered preview, print it with an optional caption |
 | Tape | Duduk transcription to printed tape. While you record, only the pitch trace draws; the take transcribes after Stop. Saved takes, editing, phrases and per-phrase printing |
@@ -317,8 +317,8 @@ There are two ways into the queue, both in `lib/job-store.js`:
 
 - `createJob(owner, { template, data, name, source })` renders now, then
   stores. `jobs.create`, `jobs.reprint`, `slips.printTest` and the
-  plugins (through `ctx.createJob`, on a tick or in `messages.deliver`)
-  use it.
+  plugins (through `ctx.createJob`, on a tick, in `messages.deliver` or
+  in `slips.run`) use it.
 - `createRawJob(owner, { bytes, png, width, height, name, source, encoding })`
   stores bytes the caller rendered. `jobs.createRaw` uses it.
 
@@ -441,7 +441,10 @@ exports:
 - At least one trigger:
   - `run({ config, state, ctx })` returns `{ state }`. A module with `run`
     and a default schedule is scheduled (`isScheduled`): it enters the
-    due-index and the tick runs it when due.
+    due-index and the tick runs it when due. A module with `run` and no
+    default schedule prints on request (`runsOnRequest`): `slips.run`
+    calls it when its owner presses Print on its Slips page, and the tick
+    never does.
   - `onMessage(envelope, { config, state, ctx })` returns
     `{ state, reply }`. `messages.deliver` calls it (`takesMessages`).
 - Optionally `hooks.credentials`: `[{ key, kind: 'token' }]`, config keys
@@ -483,6 +486,12 @@ the Postgres `plugin_config` table. Its runtime record (state, last run,
 Redis, or `plugins.json` in `DATA_DIR` locally. Registration restores a
 lost runtime record's settings from Postgres; only the runtime state is
 gone.
+
+**On request.** `slips.run` takes `{ id }` and runs the module's `run`
+once with the owner's saved config and state, for any module that has
+one. The slip must be on. The run sets `lastRunAt`, and a failure sets
+`lastError` and answers `unavailable` (502) with the failure's message. A
+scheduled slip's next run does not move.
 
 **Ticks.** `runDue` claims the due plugins in one atomic step with a
 90-second lease, so two ticks never run the same plugin. A run that
@@ -744,6 +753,7 @@ plugins/
   espn-worldcup.js         World Cup kickoff, goal and full-time slips
   morning-brief.js         Daily brief (calendar, weather, focus)
   message-ingest.js        Forwarded messages to task slips
+  bookmark.js              A bookmark for a book, designed by the LLM, on request
 reference/
   *-templates.json         Starter and plugin template sets, seeded per owner
 agent/
@@ -765,6 +775,7 @@ scripts/
   print-calibration.js     Grayscale wedges through the real pipeline
   show-plugin.js toggle-plugin.js  Inspect or switch a plugin record
   sync-task-template.mjs   Re-apply reference/task-templates.json to one owner
+  build-bookmark-template.mjs  Write reference/bookmark-templates.json from the bookmark module
   seed-starters.js         One-off: starter templates for accounts that have none
   tape-eval/               Tape transcription passes and corpus scorer (npm run tape:eval)
   test-tape-doc.mjs        Take document checks (npm run tape:doc)

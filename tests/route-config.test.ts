@@ -37,6 +37,7 @@ const EXPECTED: Array<[string, string]> = [
   ['app/preview/route.ts', MAX_DURATION],
   ['app/api/templates/thumb/route.ts', MAX_DURATION],
   ['app/api/slips/print-test/route.ts', MAX_DURATION],
+  ['app/api/slips/run/route.ts', MAX_DURATION],
   ['app/next/route.ts', FORCE_DYNAMIC],
   ['app/(dashboard)/users/page.tsx', FORCE_DYNAMIC],
 ];

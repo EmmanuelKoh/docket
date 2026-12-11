@@ -18,7 +18,12 @@ import {
   setEnabled,
 } from '@/lib/plugin-registry.js';
 import { ensureRegistered } from '@/lib/plugin-setup.js';
-import { isScheduled, PLUGINS, takesMessages } from '@/plugins/index.js';
+import {
+  isScheduled,
+  PLUGINS,
+  runsOnRequest,
+  takesMessages,
+} from '@/plugins/index.js';
 
 vi.hoisted(() => {
   process.env.DATA_DIR = `${process.env.DATA_DIR}/plugin-contract`;
@@ -50,7 +55,11 @@ it('every scheduled module has run, and every module has a trigger', () => {
       expect(typeof m.run, m.id).toBe('function');
       expect(isScheduled(m), m.id).toBe(true);
     }
-    expect(isScheduled(m) || takesMessages(m), m.id).toBe(true);
+    // on a schedule, on a message, or on request (run with no schedule)
+    expect(isScheduled(m) || takesMessages(m) || runsOnRequest(m), m.id).toBe(
+      true,
+    );
+    expect(isScheduled(m) && runsOnRequest(m), m.id).toBe(false);
   }
 });
 

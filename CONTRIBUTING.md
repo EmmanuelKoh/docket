@@ -224,8 +224,9 @@ math in `docs/store-costs.md` first.
 ### Add a plugin
 
 1. Write a module in `plugins/` that exports `id`, `meta`, `defaults`,
-   `templates`, `configLabels`, and `run` (with a `defaults.schedule`),
-   `onMessage`, or both. `docs/plugins.md` shows the shape.
+   `templates`, `configLabels`, and `run`, `onMessage`, or both. A `run`
+   with a `defaults.schedule` runs on the tick. A `run` with no schedule
+   prints on request. `docs/plugins.md` shows the shape.
 2. Add it to `PLUGINS` in `plugins/index.js`.
 3. Put its templates in a `reference/*-templates.json` file.
 4. If you made a new templates file, add it to `SEED_TEMPLATE_FILES` in
