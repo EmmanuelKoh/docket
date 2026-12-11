@@ -515,7 +515,9 @@ Slip page: one machine body. Nothing sits loose on the mat.
   slip's sentence for each step ("Chose WATER. Revising it.") while the
   receipt refreshes, then "Ready. See the preview." or the slip's sentence
   about the result. An error, or a slip that does not finish in sixteen
-  steps, shows in red. A template slip's well also
+  steps, shows in red. Generate goes on while other pages are open: back
+  on the slip page, the key is disabled and the status line shows the
+  step until it ends. A template slip's well also
   has Edit (opens it in the Studio) and Delete. The status line prints at the left of the well ("Sent to
   the printer.", or the error in red).
 - Delete has two steps. Delete asks on the status line ("Delete this
