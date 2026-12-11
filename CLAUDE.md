@@ -187,19 +187,30 @@ and the Printer page every 3s while a pairing is pending.
   (exact printed bytes). After an intended rendering change only:
   `UPDATE_GOLDEN=1 npx vitest run tests/golden-escpos.test.ts`, then read
   the diff.
-- `.env` may point `DATABASE_URL` at production, and every command that
-  imports `config.js` (`npm run dev`, `scripts/`) uses it. For local work
-  prefix the command with `DATABASE_URL=` (an empty value wins over
-  `.env`). Production commands are the maintainer's.
+- `.env` may point `DATABASE_URL` at a cloud database, and every command
+  that imports `config.js` (`npm run dev`, `scripts/`) uses it. For local
+  work prefix the command with `DATABASE_URL=` (an empty value wins over
+  `.env`). Production's URL is only in Vercel env, never in `.env`.
+- Production commands are the maintainer's. When a task needs production
+  data or a production change, say what to run and why; the maintainer
+  runs it with production's URL loaded in the shell. Don't improvise
+  another path to production, such as a script pointed at a copied URL or
+  token.
 - `DATA_DIR` (default `data/`) holds every local file: json-driver
   stores, local artifacts, PGlite (`PGLITE_DIR`, default `DATA_DIR/pg`).
   PGlite is single-process: stop the dev server before a script opens it.
 - Migrations: edit `db/schema.js`, `npm run db:generate`, commit the SQL.
-  PGlite applies it on first use; Neon via `npm run db:migrate` (the
-  maintainer runs it). Additive only (no drops, renames or type changes).
+  PGlite applies it on first use; Neon via `npm run db:migrate`, which the
+  maintainer runs with production's URL loaded (with `.env` it migrates
+  the wrong database). Additive only (no drops, renames or type changes).
   Migrate Neon before deploying code that reads new columns: the stores
   select whole rows, so code ahead of the schema fails every query on that
   table.
+- Generated files are never edited by hand: change the source and rerun
+  the generator. `db/migrations/` (`npm run db:generate`),
+  `tests/golden/escpos.json` (`UPDATE_GOLDEN=1`, above),
+  `app/(dashboard)/home-tears.css` (its header names the generator) and
+  the kit and nav sprites (each embeds its origin).
 
 ## Design
 
@@ -283,13 +294,33 @@ bring-up.
   issue #33. Until then, keep Git Fork Protection on and treat previews
   as production.
 
+## Writing
+
+Write in classic style, as Steven Pinker describes it in *The Sense of
+Style*: you have seen something clearly, and you point the reader to it
+as one equal to another. Know what you mean before you start. Write for a
+smart reader who doesn't know what you know (the curse of knowledge is
+forgetting that), and give them the concrete thing in their own words.
+Reread as that reader and revise until no sentence needs a second
+reading.
+
+- Explain in plain language and define jargon on first use.
+- Anything a user or the public reads (the README, newcomer docs, UI
+  copy): no em dashes in prose, no aphorisms or punchlines, and no repo
+  paths or endpoint names in UI text.
+- UI labels are conventional product nouns and short states (Slips,
+  Queue, Empty, Scheduled, Off), never playful or descriptive phrases.
+- The README, the deploy, configuration and plugin docs, CONTRIBUTING and
+  UI copy follow Simplified Technical English: one instruction per step,
+  in the imperative; at most 20 words a sentence in procedures and 25 in
+  descriptions; active voice; one term for one thing.
+
 ## Conventions for working here
 
 - The maintainer iterates by eye on physical output: prefer cheap probes
   and calibration prints over theorizing.
 - Discuss design options before building non-trivial features; present
   trade-offs and a recommendation.
-- Explain in plain language and define jargon on first use.
 - No git commands that mutate state; the maintainer commits and pushes
   manually. Provide one-line commit messages / PR descriptions on request.
 - Keep `data/`, `jobs/`, `.env`, `secrets.h` out of git (already ignored).
