@@ -1252,6 +1252,14 @@ describe('the Bookmark template', () => {
   it('sets the title and the author on the front, and no count or series name', async () => {
     expect(reference.template).toContain('{{ author }}');
     expect(reference.template).not.toMatch(/FOLD|\{\{ n \}\}/);
+    // every line of small text is drawn twice, half a dot apart: plain, it
+    // prints one dot thick and reads too light
+    expect(
+      reference.template.match(/text-shadow:0\.5px 0 0 #000/g),
+    ).toHaveLength(6);
+    expect(
+      reference.template.match(/font-size:1[4-6]px(?![^"]*text-shadow)/g),
+    ).toBeNull();
     const dots = await draw(LINES);
     const face = { word: 'MEMORY', number: 3, front: dots, back: dots };
     // the author reaches the template escaped, and a long one is cut to
