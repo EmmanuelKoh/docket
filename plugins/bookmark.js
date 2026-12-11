@@ -45,6 +45,9 @@
 // Generate is four to six calls, and up to eight when a revision has to
 // be mended.
 //
+// The front carries the title and the author over the artwork. The back
+// carries the word and the artwork again.
+//
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
 // down at the head of the strip so both faces read upright from the fold.
@@ -233,8 +236,16 @@ export function shortOf(title) {
 
 const wordOf = s => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 18) || 'READING';
 
+// The author as the front sets it: one or two lines under the title.
+const authorLine = author => {
+  const name = String(author ?? '').trim();
+  return name.length > 56 ? `${name.slice(0, 55).trimEnd()}…` : name;
+};
+
 // The template's data for a piece: `front` and `back` are fields of dots.
-export function bookmarkData({ title, word, number, front, back }) {
+// `n` numbers the book; the template no longer prints it, and a stored
+// copy of an older template still does.
+export function bookmarkData({ title, author, word, number, front, back }) {
   const concept = wordOf(word);
   return {
     n: String(number).padStart(2, '0'),
@@ -243,6 +254,7 @@ export function bookmarkData({ title, word, number, front, back }) {
     concept_size: concept.length > 13 ? 21 : 24,
     title: escapeHtml(title),
     title_size: titleSize(title),
+    author: escapeHtml(authorLine(author)),
     front_art: toPng(turned(front)),
     back_art: toPng(back),
   };
@@ -252,6 +264,7 @@ export function bookmarkData({ title, word, number, front, back }) {
 // of a calm sea, and one line that will not lie level with them.
 export const sample = {
   title: 'Moby-Dick',
+  author: 'Herman Melville',
   word: 'PURSUIT',
   number: 1,
   program: `var horizon = 150;
@@ -544,6 +557,7 @@ export async function prepare({ config, state, ctx, resume }) {
       key,
       book,
       title: set.title,
+      author: set.author,
       number: prior ? prior.number : count + 1,
       run: prior ? (prior.run ?? 1) + 1 : 1,
       stage: 'write',
@@ -581,7 +595,7 @@ export async function prepare({ config, state, ctx, resume }) {
 
   const show = byId(cur, cur.best) ?? cur.pieces.find(drawn);
   const data = show
-    ? bookmarkData({ title: set.title, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
+    ? bookmarkData({ title: set.title, author: set.author, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
     : undefined;
   const note = noteOf(cur);
   if (cur.stage === 'done') {
@@ -593,6 +607,7 @@ export async function prepare({ config, state, ctx, resume }) {
       key,
       book,
       title: set.title,
+      author: set.author,
       number: cur.number,
       run: cur.run,
       stage: 'done',
@@ -660,7 +675,7 @@ export async function choose({ state, ctx, choice }) {
   const piece = from?.pieces.find(p => p.id === id && drawn(p));
   if (!piece) throw new Error('That version is not there. Generate again.');
   if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
-  const data = bookmarkData({ title: cur.title, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
+  const data = bookmarkData({ title: cur.title, author: cur.author, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
   return { state: { ...state, current: { ...cur, shown: `${from.run}.${piece.id}` } }, data };
 }
 

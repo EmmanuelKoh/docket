@@ -541,6 +541,7 @@ describe('the bookmark module', () => {
         key: 'norwegian wood|haruki murakami|',
         book: 'norwegian wood|haruki murakami',
         title: 'Norwegian Wood',
+        author: 'Haruki Murakami',
         number: 1,
         run: 1,
         stage: 'done',
@@ -637,6 +638,7 @@ describe('the bookmark module', () => {
     expect(shown.data).toEqual(
       bookmarkData({
         title: 'Norwegian Wood',
+        author: 'Haruki Murakami',
         word: 'MEMORY',
         number: 1,
         front: lines,
@@ -1107,6 +1109,7 @@ describe('the bookmark module', () => {
     expect(shown.data).toEqual(
       bookmarkData({
         title: 'Norwegian Wood',
+        author: 'Haruki Murakami',
         word: 'MEMORY',
         number: 1,
         front: lines,
@@ -1245,6 +1248,52 @@ describe('the Bookmark template', () => {
   it('holds the sample the builder script writes', async () => {
     expect(reference.data).toEqual(await sampleData());
   });
+
+  it('sets the title and the author on the front, and no count or series name', async () => {
+    expect(reference.template).toContain('{{ author }}');
+    expect(reference.template).not.toMatch(/FOLD|\{\{ n \}\}/);
+    const dots = await draw(LINES);
+    const face = { word: 'MEMORY', number: 3, front: dots, back: dots };
+    // the author reaches the template escaped, and a long one is cut to
+    // what two lines hold
+    expect(
+      bookmarkData({ ...face, title: 'Dune', author: ' A <b> & B ' }).author,
+    ).toBe('A &lt;b&gt; &amp; B');
+    const long = bookmarkData({
+      ...face,
+      title: 'Dune',
+      author: 'x'.repeat(80),
+    }).author;
+    expect(long).toBe(`${'x'.repeat(55)}…`);
+    expect(bookmarkData({ ...face, title: 'Dune' }).author).toBe('');
+
+    // the longest title with a two-line author still clears the artwork,
+    // and a face with no author prints as before: the artwork is where the
+    // template places it either way
+    for (const author of [
+      'Gabriel José de la Concordia García Márquez and others',
+      '',
+    ]) {
+      const data = bookmarkData({
+        ...face,
+        title: 'One Hundred Years of Solitude and the Autumn of the Patriarch',
+        author,
+      });
+      const out = await renderToEscpos(reference.template, data);
+      expect(out.encoding.mode).toBe('raster');
+      const printed = PNG.sync.read(out.preview);
+      let differs = 0;
+      const upside = turned(dots);
+      for (let y = 0; y < ART_H; y++) {
+        for (let x = 0; x < ART_W; x++) {
+          const ink =
+            printed.data[((186 + y) * printed.width + 4 + x) * 4] === 0;
+          if (ink !== (upside[y * ART_W + x] === 1)) differs++;
+        }
+      }
+      expect(differs, author || 'no author').toBe(0);
+    }
+  }, 60_000);
 });
 
 describe('slips.prepare and slips.run', () => {

@@ -5,14 +5,16 @@
 // The print is one strip, 576 dots wide and 2368 rows long. Only its left
 // half is printed: the front face upside down at the head, the back face
 // below it, then the tab. The right half stays blank and folds inside.
+// The front carries the title and the author over the artwork; the back
+// carries the word, the artwork again and the title at its foot.
 import fs from 'node:fs';
 import { sampleData } from '../plugins/bookmark.js';
 
 const FACE = 1120; // rows in a face (140 mm)
 const dashes = (left, top, count) => `{% for i in (1..${count}) %}<div style="display:flex;position:absolute;left:{{ i | minus: 1 | times: 16 | plus: ${left} }}px;top:${top}px;width:8px;height:2px;background:#000"></div>{% endfor %}`;
-const head = `<div style="display:flex;position:absolute;left:0;top:22px;width:256px;justify-content:space-between;align-items:flex-end;font-family:Mono">
-      <div style="display:flex;font-size:18px">{{ n }}</div>
-      <div style="display:flex;font-size:15px">FOLD / {{ short }}</div>
+// The head of a face: the code for the title at the right, over a rule.
+const head = `<div style="display:flex;position:absolute;left:0;top:22px;width:256px;justify-content:flex-end;align-items:flex-end;font-family:Mono">
+      <div style="display:flex;font-size:15px">{{ short }}</div>
     </div>
     <div style="display:flex;position:absolute;left:0;top:52px;width:256px;height:2px;background:#000"></div>`;
 
@@ -25,7 +27,7 @@ const template = `<div style="display:flex;position:relative;width:576px;height:
     ${head}
     <div style="display:flex;flex-direction:column;position:absolute;left:0;top:64px;width:256px">
       <div style="display:flex;width:256px;font-family:Serif;font-size:{{ title_size }}px;line-height:1.16">{{ title }}</div>
-      <div style="display:flex;font-family:Mono;font-size:15px;letter-spacing:1px;margin-top:22px">{{ concept }}</div>
+      {% if author != blank %}<div style="display:flex;width:256px;font-size:16px;line-height:1.2;margin-top:9px">{{ author }}</div>{% endif %}
     </div>
     <div style="display:flex;position:absolute;left:0;top:961px;width:256px;height:2px;background:#000"></div>
     <div style="display:flex;position:absolute;left:36px;top:1047px;width:184px;height:3px;background:#000"></div>
