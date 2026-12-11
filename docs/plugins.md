@@ -162,9 +162,17 @@ To print a bookmark:
 2. Type the title of the book. The author and the direction are optional.
 3. Select Generate. Generate also saves the settings.
 4. Wait until the status shows Ready. A piece can take three minutes.
+   You can open other pages while you wait. Keep the browser tab open.
 5. Look at the preview at the top of the page.
 6. Select Generate again for a different piece.
 7. Select Print.
+
+Generate saves the settings before it starts. Use Save to change a
+setting without a new piece.
+
+If you close or reload the tab while Generate works, Generate stops after
+its current step. The preview keeps the piece of that step. Select
+Generate to start again.
 
 | Setting | Key | What it does |
 |---|---|---|
