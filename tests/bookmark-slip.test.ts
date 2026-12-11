@@ -55,6 +55,7 @@ import {
   HEAD_H,
   MAX_PROGRAM,
   measure,
+  mirrored,
   pack,
   toPng,
   turned,
@@ -251,6 +252,13 @@ describe("the head's field", () => {
     expect(
       measure(await draw('rect(0, 0, W, H);', { h: HEAD_H })).problems[0],
     ).toContain('100% of the field is black');
+    // mirrored left to right: the dot at the right end of the top row is
+    // at its left end, and twice mirrored is the field again
+    const flipped = mirrored(dots);
+    expect(at(flipped, 0, 0)).toBe(1);
+    expect(at(flipped, ART_W - 1, 0)).toBe(0);
+    expect(count(flipped)).toBe(count(dots));
+    expect(mirrored(flipped)).toEqual(dots);
     // the guide tells the program the size of the field it has
     expect(guide(HEAD_H)).toContain('the field: 248 by 56 dots');
     expect(GUIDE).toBe(guide(ART_H));
@@ -598,7 +606,7 @@ describe('the bookmark module', () => {
     expect(last.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
     expect(last.data?.back_art).not.toBe(toPng(turned(both)));
     expect(last.data?.front_head).toBe(toPng(turned(strip)));
-    expect(last.data?.back_head).toBe(toPng(strip));
+    expect(last.data?.back_head).toBe(toPng(mirrored(strip)));
     // every version that drew stays, with what the art director did
     expect(last.state).toEqual({
       count: 1,
@@ -1355,7 +1363,7 @@ describe('the bookmark module', () => {
       `it could not be used: The program failed: SyntaxError: expecting ',' (line 1).\n\n${BROKEN}\n\nMend it`,
     );
     const band = await draw(BAND, { h: HEAD_H });
-    expect(steps.at(-1)?.data?.back_head).toBe(toPng(band));
+    expect(steps.at(-1)?.data?.back_head).toBe(toPng(mirrored(band)));
     expect(steps.at(-1)?.state.current).toMatchObject({
       heads: [{ id: 'h1', for: 'd1', program: BAND }],
       head: '1.h1',
@@ -1634,7 +1642,29 @@ describe('the bookmark module', () => {
     expect(count(rule.bits)).toBe(ART_W * 2);
     expect(plain.refine?.[1]).toEqual({ id: 'head', label: 'Make head' });
     const back = await choose({ state: none.state, ctx, choice: '1.h1' });
-    expect(back.data.back_head).toBe(toPng(strip));
+    expect(back.data.back_head).toBe(toPng(mirrored(strip)));
+
+    // a head whose program draws the back itself gets that drawing on the
+    // back; one that does not is mirrored there
+    generateObject.mockReset();
+    const OWN = `${STRIP} if (back) rect(200, 0, 48, 20);`;
+    llm({ heads: [OWN] });
+    const own = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(calls('head')[0].prompt).toContain(
+      "If the program never reads\nback, the back's head is the front's mirrored left to right",
+    );
+    expect(own.data?.front_head).toBe(
+      toPng(turned(await draw(OWN, { h: HEAD_H }))),
+    );
+    expect(own.data?.back_head).toBe(
+      toPng(await draw(OWN, { back: true, h: HEAD_H })),
+    );
+    expect(out.data?.back_head).toBe(toPng(mirrored(band)));
 
     // a piece with no head: the first one is made, to the note
     generateObject.mockReset();
@@ -1651,7 +1681,7 @@ describe('the bookmark module', () => {
     expect(calls('head')[0].prompt).toContain('Make the head for this piece');
     expect(calls('head')[0].images).toHaveLength(1);
     expect(made.state.current).toMatchObject({ head: '1.h1' });
-    expect(made.data?.back_head).toBe(toPng(band));
+    expect(made.data?.back_head).toBe(toPng(mirrored(band)));
   });
 
   it('sends a refinement that cannot be used back to the designer once, then gives it up', async () => {
@@ -1933,7 +1963,7 @@ describe('the Bookmark template', () => {
     const withHead = await rows(headed);
     // (the two rows at the fold carry its dashes as well)
     expect(differs(withHead, turned(strip), 1120 - HEAD_H, 2)).toBe(0);
-    expect(differs(withHead, strip, 1120, 2)).toBe(0);
+    expect(differs(withHead, mirrored(strip), 1120, 2)).toBe(0);
 
     // no head: the strip is bare but for the rule, on both faces
     const without = await rows(bare);
@@ -2066,7 +2096,7 @@ describe('slips.prepare and slips.run', () => {
       front_art: toPng(turned(both)),
       back_art: toPng(await draw(BOTH, { back: true })),
       front_head: toPng(turned(strip)),
-      back_head: toPng(strip),
+      back_head: toPng(mirrored(strip)),
     });
 
     expect(await slipsRun(a.caller, { id: 'bookmark' })).toEqual({
@@ -2153,7 +2183,7 @@ describe('slips.prepare and slips.run', () => {
     expect((await stored(a.caller))?.data).toMatchObject({
       concept: 'SNOW',
       front_art: toPng(turned(await draw(LINES))),
-      back_head: toPng(band),
+      back_head: toPng(mirrored(band)),
     });
     const refined = await slipsGet(a.caller, { id: 'bookmark' });
     expect(

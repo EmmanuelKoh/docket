@@ -115,6 +115,15 @@ export function unpack(text, h = ART_H) {
 // program that draws one face gives the back as the front turned).
 export const turned = dots => Uint8Array.from(dots).reverse();
 
+// The field mirrored left to right. The same edge of the paper is on the
+// left of one face and on the right of the other, so a head that is drawn
+// for one face is mirrored on the other.
+export function mirrored(dots) {
+  const out = new Uint8Array(dots.length);
+  for (let i = 0; i < dots.length; i++) out[i] = dots[i - (i % ART_W) + (ART_W - 1 - (i % ART_W))];
+  return out;
+}
+
 // The field as a 1-bit PNG data: URL, each dot `scale` pixels wide.
 export function toPng(dots, scale = 1) {
   const w = ART_W * scale;

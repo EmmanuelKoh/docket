@@ -358,8 +358,11 @@ The three directions and the kept piece of two trials:
 
 ### The print
 
-Each face starts at the fold with the head, a strip 7 mm tall. Below the
-head, the front has the title and the author above the artwork. The back
+Each face starts at the fold with the head, a strip 7 mm tall. The head of
+the back is the head of the front mirrored left to right, because the
+same edge of the paper is on the other side there. If the program of the
+head draws the back itself, the back gets that drawing. Below the head,
+the front has the title and the author above the artwork. The back
 has the word, the artwork again and the title at the foot. On each face
 the artwork is in the middle of the space below the text. A short code
 for the title is on the tab.

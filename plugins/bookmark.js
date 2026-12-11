@@ -81,7 +81,7 @@
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
-import { ART_H, draw, HEAD_H, MAX_PROGRAM, measure, pack, toPng, turned, unpack } from './bookmark-draw.js';
+import { ART_H, draw, HEAD_H, MAX_PROGRAM, measure, mirrored, pack, toPng, turned, unpack } from './bookmark-draw.js';
 import { GUIDE, guide } from './bookmark-kit.js';
 
 export const id = 'bookmark';
@@ -242,8 +242,10 @@ ${guide(HEAD_H)}
 There is no text: no letters and no numerals. The program must finish in two
 seconds. It may be ${MAX_PROGRAM} characters long, and a field this small
 seldom needs a tenth of that.
-The head is drawn once and printed at the top of both faces, so back is
-always false here.`;
+The program runs once for each face, from the same start. Use back to make
+the back's head a counterpart of the front's. If the program never reads
+back, the back's head is the front's mirrored left to right: the edge of the
+paper that is on the left of the front is on the right of the back.`;
 
 export const HEAD_BRIEF = [
   'You make the head of a bookmark, for one book and for the piece of artwork already made for it.',
@@ -359,13 +361,14 @@ function setting({ title, author, word }) {
 }
 
 // The template's data for a piece: `front` and `back` are fields of dots,
-// and so is `head`, the strip at the top of both faces, when the piece has
-// one. `front_top` and `back_top` place the artwork on each face, by rows
+// and so is `head`, the strip at the top of the front, when the piece has
+// one. `headBack` is the back's head, and the front's mirrored when it is
+// left out. `front_top` and `back_top` place the artwork on each face, by rows
 // from the top of the strip and of the back: the text above it has no
 // fixed height, and the artwork sits in the middle of the room left. `n`
 // numbers the book; the template no longer prints it, and a stored copy of
 // an older template still does.
-export function bookmarkData({ title, author, word, number, front, back, head }) {
+export function bookmarkData({ title, author, word, number, front, back, head, headBack }) {
   const set = setting({ title, author, word });
   return {
     n: String(number).padStart(2, '0'),
@@ -380,7 +383,7 @@ export function bookmarkData({ title, author, word, number, front, back, head })
     // the front is printed upside down at the head of the strip
     front_top: FACE.rows - (set.front + FACE.art),
     back_top: set.back,
-    ...(head ? { front_head: toPng(turned(head)), back_head: toPng(head) } : {}),
+    ...(head ? { front_head: toPng(turned(head)), back_head: toPng(headBack ?? mirrored(head)) } : {}),
   };
 }
 
@@ -531,6 +534,21 @@ async function backOf(piece, log) {
   return turned(unpack(piece.bits));
 }
 
+// The back's head. A program that never reads `back` draws one face, and
+// so does one whose back fails or cannot print: its back is the front's
+// head mirrored left to right.
+async function headBackOf(head, log) {
+  if (/\bback\b/.test(head.program)) {
+    try {
+      const dots = await draw(head.program, { back: true, h: HEAD_H });
+      if (!measure(dots).blocked) return dots;
+    } catch (err) {
+      log(`! the back's head failed: ${err.message}`);
+    }
+  }
+  return mirrored(dotsOf(head));
+}
+
 // Draw what is written and not yet drawn, while there is time.
 async function drawPending({ ctx, cur, started }) {
   for (const v of [...cur.pieces, ...(cur.heads ?? [])]) {
@@ -555,6 +573,8 @@ async function drawPending({ ctx, cur, started }) {
   }
   if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
     cur.back = pack(await backOf(byId(cur, cur.best), ctx.log));
+    const head = cur.heads?.find(drawn);
+    if (head) cur.headBack = pack(await headBackOf(head, ctx.log));
     cur.stage = 'done';
   }
 }
@@ -841,6 +861,7 @@ export async function prepare({ config, state, ctx, resume, request }) {
       front: unpack(show.bits),
       back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)),
       head: head ? dotsOf(head) : undefined,
+      headBack: head && cur.headBack ? unpack(cur.headBack, HEAD_H) : undefined,
     })
     : undefined;
   const note = noteOf(cur);
@@ -918,6 +939,7 @@ async function dataOf(cur, log) {
     front: dotsOf(piece),
     back: await backOf(piece, log),
     head: head ? dotsOf(head.version) : undefined,
+    headBack: head ? await headBackOf(head.version, log) : undefined,
   });
 }
 
