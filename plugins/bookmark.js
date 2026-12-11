@@ -27,9 +27,11 @@
 //   judge   the art director sees the piece and its revision and chooses;
 //           if it is still not good, revise and judge once more
 // The art director never reads the designer's notes, so a piece cannot
-// pass on its explanation. Nothing prints that the art director has not
-// looked at, and its last verdict goes on the status line: when it has
-// doubts, the owner knows to generate again.
+// pass on its explanation. Its last verdict goes on the status line: when
+// it has doubts, the owner knows to generate again. Every direction and
+// revision that drew is kept as a version of the piece: the slip's page
+// lists them (choices) and the owner can put any one on show (choose),
+// whatever the art director preferred.
 //
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
@@ -320,6 +322,23 @@ async function ask(job, req) {
   return reply;
 }
 
+const byId = (cur, id) => cur.pieces.find(p => p.id === id);
+
+// The back of a piece. A program that never reads `back` draws one face,
+// and so does one whose back fails or cannot print: its back is the front
+// turned top to foot.
+async function backOf(piece, log) {
+  if (/\bback\b/.test(piece.program)) {
+    try {
+      const dots = await draw(piece.program, { back: true });
+      if (!measure(dots).blocked) return dots;
+    } catch (err) {
+      log(`! the back failed: ${err.message}`);
+    }
+  }
+  return turned(unpack(piece.bits));
+}
+
 // Draw what is written and not yet drawn, while there is time.
 async function drawPending({ ctx, cur, started }) {
   for (const piece of cur.pieces) {
@@ -333,22 +352,10 @@ async function drawPending({ ctx, cur, started }) {
     } catch (err) {
       piece.failed = err.message;
     }
-    ctx.log(`drew ${piece.word} in ${Date.now() - t} ms${piece.failed ? `: ${piece.failed}` : ''}`);
+    ctx.log(`drew ${piece.id} ${piece.word} in ${Date.now() - t} ms${piece.failed ? `: ${piece.failed}` : ''}`);
   }
-  // The back of the finished piece. A program that never reads `back`
-  // draws one face; so does one whose back fails or cannot print.
   if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
-    const piece = cur.pieces[0];
-    let back = turned(unpack(piece.bits));
-    if (/\bback\b/.test(piece.program)) {
-      try {
-        const dots = await draw(piece.program, { back: true });
-        if (!measure(dots).blocked) back = dots;
-      } catch (err) {
-        ctx.log(`! the back failed: ${err.message}`);
-      }
-    }
-    cur.back = pack(back);
+    cur.back = pack(await backOf(byId(cur, cur.best), ctx.log));
     cur.stage = 'done';
   }
 }
@@ -375,7 +382,8 @@ async function think(job) {
     cur.pieces = (Array.isArray(reply?.directions) ? reply.directions : [])
       .map(d => ({ word: wordOf(d?.word), idea: text(d?.idea, 400), program: programOf(d) }))
       .filter(d => d.program)
-      .slice(0, 3);
+      .slice(0, 3)
+      .map((d, n) => ({ id: `d${n + 1}`, ...d }));
     if (!cur.pieces.length) throw new Error('The model wrote no program. Generate again.');
     cur.stage = 'pick';
     return;
@@ -396,14 +404,15 @@ async function think(job) {
       ].filter(Boolean).join('\n\n'),
     });
     const best = shown[Math.min(shown.length, Math.max(1, Math.round(Number(reply.choice) || 1))) - 1];
-    cur.pieces = [best];
+    cur.best = best.id;
+    cur.picked = best.id;
     cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
     cur.stage = cur.verdict.good ? 'back' : 'revise';
     return;
   }
 
   if (cur.stage === 'revise') {
-    const [best] = cur.pieces;
+    const best = byId(cur, cur.best);
     const reply = await ask(job, {
       schema: Program,
       images: [picture(best)],
@@ -418,34 +427,36 @@ async function think(job) {
         'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
       ].filter(Boolean).join('\n\n'),
     });
-    cur.pieces = [best, { word: best.word, idea: best.idea, program: programOf(reply) }];
+    cur.rival = `r${cur.rounds + 1}`;
+    cur.pieces.push({ id: cur.rival, word: best.word, idea: best.idea, program: programOf(reply) });
     cur.stage = 'judge';
     return;
   }
 
   if (cur.stage === 'judge') {
-    const [best, rival] = cur.pieces;
+    const best = byId(cur, cur.best);
+    const rival = byId(cur, cur.rival);
     if (waiting(rival)) return;
-    cur.rounds += 1;
     // A revision that did not draw, or that prints worse, loses unseen.
-    if (!drawn(rival) || rival.problems.length > best.problems.length || rival.program === best.program) {
-      cur.pieces = [best];
-      cur.stage = 'back';
-      return;
+    let kept = best;
+    if (drawn(rival) && rival.problems.length <= best.problems.length && rival.program !== best.program) {
+      const reply = await ask(job, {
+        schema: Verdict,
+        images: [picture(best), picture(rival)],
+        prompt: [
+          DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
+          `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+          [best, rival].map((p, n) => (cannotPrint(p) ? `Picture ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
+          'Choose the one to print.',
+        ].filter(Boolean).join('\n\n'),
+      });
+      kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
+      cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
     }
-    const reply = await ask(job, {
-      schema: Verdict,
-      images: [picture(best), picture(rival)],
-      prompt: [
-        DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
-        `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
-        [1, 2].map(n => (cannotPrint(cur.pieces[n - 1]) ? `Picture ${n}: ${cannotPrint(cur.pieces[n - 1])}` : '')).filter(Boolean).join('\n'),
-        'Choose the one to print.',
-      ].filter(Boolean).join('\n\n'),
-    });
-    const kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
-    cur.pieces = [kept];
-    cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    // Only now is the round over: a call that failed leaves it to be tried again.
+    cur.rounds += 1;
+    cur.best = kept.id;
+    delete cur.rival;
     cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'back' : 'revise';
   }
 }
@@ -454,7 +465,7 @@ async function think(job) {
 function noteOf(cur) {
   if (cur.slow) return 'Gemini was slow. Trying again with less thinking.';
   if (cur.stage === 'pick') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Choosing one.`;
-  if (cur.stage === 'revise') return `Chose ${cur.pieces[0].word}. Revising it.`;
+  if (cur.stage === 'revise') return `Chose ${byId(cur, cur.best).word}. Revising it.`;
   if (cur.stage === 'judge') return 'Revised. Judging the revision.';
   if (cur.stage === 'back') return 'Finishing.';
   const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
@@ -463,9 +474,10 @@ function noteOf(cur) {
 }
 
 // Generate, one stage a request. state.current is the work in hand, and
-// after the last stage the piece on show; state.count numbers the books (a
-// new piece for the same book keeps its number). The data returned is the
-// piece to show now: none while nothing is drawn yet.
+// after the last stage the piece that was made, with every version of it
+// that drew; state.count numbers the books (a new piece for the same book
+// keeps its number). The data returned is the piece to show now: none
+// while nothing is drawn yet.
 export async function prepare({ config, state, ctx, resume }) {
   const set = settings(config);
   if (!set.title) throw new Error('Type a title in the settings and save.');
@@ -475,7 +487,8 @@ export async function prepare({ config, state, ctx, resume }) {
   const before = state.current?.key === key ? state.current : null;
   const count = Number.isInteger(state.count) ? state.count : 0;
   let cur;
-  if (resume && before?.stage && before.stage !== 'done') {
+  // Work left by an older version of this file has no ids: it starts over.
+  if (resume && before?.stage && before.stage !== 'done' && before.pieces?.every(p => p.id)) {
     cur = structuredClone(before);
   } else {
     cur = {
@@ -496,29 +509,42 @@ export async function prepare({ config, state, ctx, resume }) {
     try {
       await think(job);
     } catch (err) {
-      const kept = cur.pieces.find(drawn);
+      const kept = byId(cur, cur.best);
       if (/timed out/.test(err.message) && cur.thinking !== 'low') {
         cur.thinking = 'low'; // the same stage again, with less thinking
         cur.slow = true;
       } else if (kept && ['revise', 'judge'].includes(cur.stage)) {
         ctx.log(`! ${cur.stage} failed: ${err.message}; keeping ${kept.word}`);
-        cur.pieces = [kept];
+        delete cur.rival;
         cur.stage = 'back';
       } else throw err;
     }
     await drawPending(job);
   }
 
-  const show = cur.pieces.find(drawn);
+  const show = byId(cur, cur.best) ?? cur.pieces.find(drawn);
   const data = show
     ? bookmarkData({ title: set.title, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
     : undefined;
   const note = noteOf(cur);
   if (cur.stage === 'done') {
-    const [piece] = cur.pieces;
+    const piece = byId(cur, cur.best);
     ctx.log(`made ${piece.word} for "${set.title}": ${cur.verdict?.good ? 'good' : `doubts, ${cur.verdict?.weak ?? 'none given'}`}`);
-    // The work is over: keep what the next Generate and Print need.
-    cur = { key, title: set.title, number: cur.number, stage: 'done', word: piece.word, idea: piece.idea, program: piece.program, verdict: cur.verdict ?? null };
+    // The work is over. Every version that drew stays, so the owner can
+    // look at each and put any of them on show (choices, choose).
+    cur = {
+      key,
+      title: set.title,
+      number: cur.number,
+      stage: 'done',
+      word: piece.word,
+      idea: piece.idea,
+      verdict: cur.verdict ?? null,
+      pieces: cur.pieces.filter(drawn).map(({ id, word, idea, program, bits }) => ({ id, word, idea, program, bits })),
+      best: cur.best,
+      picked: cur.picked,
+      shown: cur.best,
+    };
   }
   return {
     state: { ...state, count: Math.max(count, cur.number), current: cur },
@@ -526,6 +552,37 @@ export async function prepare({ config, state, ctx, resume }) {
     more: cur.stage !== 'done',
     ...(note ? { note } : {}),
   };
+}
+
+// The versions of the piece, for the slip's page (slips.get): every
+// direction and revision that drew, as a picture, with the one the art
+// director chose first, the one it kept, and the one on show. `note` is its
+// last objection when it was not satisfied.
+export function choices({ state }) {
+  const cur = state?.current;
+  if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
+  const done = cur.stage === 'done';
+  const shown = done ? cur.shown ?? cur.best : cur.best ?? cur.pieces.find(drawn)?.id;
+  const items = cur.pieces.filter(drawn).map(p => ({
+    id: p.id,
+    label: `${p.id.startsWith('r') ? 'Revision' : 'Direction'} ${p.id.slice(1)}`,
+    status: done && p.id === cur.best ? 'Kept' : p.id === cur.picked ? 'Chosen' : '',
+    image: toPng(unpack(p.bits)),
+    shown: p.id === shown,
+  }));
+  const doubts = done && cur.verdict && !cur.verdict.good ? cur.verdict.weak : '';
+  return { items, ...(doubts ? { note: `The art director's doubts: ${doubts}` } : {}) };
+}
+
+// Put another version on show (slips.choose): it becomes the template's
+// stored sample, so the preview shows it and Print prints it.
+export async function choose({ state, ctx, choice }) {
+  const cur = state?.current;
+  const piece = Array.isArray(cur?.pieces) ? cur.pieces.find(p => p.id === choice && drawn(p)) : null;
+  if (!piece) throw new Error('That version is not there. Generate again.');
+  if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
+  const data = bookmarkData({ title: cur.title, word: piece.word, number: cur.number, front: unpack(piece.bits), back: await backOf(piece, ctx.log) });
+  return { state: { ...state, current: { ...cur, shown: piece.id } }, data };
 }
 
 // Print: the template with its stored sample, which is the piece on show.

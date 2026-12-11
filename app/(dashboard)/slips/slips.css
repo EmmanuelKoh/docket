@@ -292,6 +292,56 @@
     padding-bottom: 14px;
   }
 
+  /* Versions: every version of what the slip prepared, as small paper at
+     half a pixel to the dot, in a row that wraps. Each is the key that
+     puts it on show; the one on show is the pressed one and does nothing. */
+  .sl-versions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px 28px;
+    margin: 6px 0 14px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .sl-version {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sl-version .pk-thumb {
+    --pk-thumb-w: 132px;
+    --pk-thumb-max-h: 332px;
+    margin-bottom: 4px;
+  }
+
+  /* the status line keeps its height when it is empty */
+  .sl-version > .pk-note {
+    min-height: 1.45em;
+  }
+
+  .sl-version[aria-pressed="true"] {
+    cursor: default;
+  }
+
+  .sl-version:disabled {
+    cursor: progress;
+  }
+
+  .sl-version:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 6px;
+  }
+
   /* a key well with its status line printed beside it */
   .sl-act {
     display: flex;

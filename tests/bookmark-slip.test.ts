@@ -27,6 +27,7 @@ import { toGeminiSchema } from '@/lib/llm/gemini.js';
 import { userCaller } from '@/lib/ops/caller.js';
 import { jobsList } from '@/lib/ops/jobs.js';
 import {
+  slipsChoose,
   slipsGet,
   slipsPrepare,
   slipsRegister,
@@ -39,6 +40,8 @@ import { getPlugin } from '@/lib/plugin-registry.js';
 import {
   BRIEF,
   bookmarkData,
+  choices,
+  choose,
   prepare,
   run,
   sampleData,
@@ -379,6 +382,11 @@ function llm({
     return { program: left.revisions.shift() };
   });
 }
+// The program of the piece a finished Generate kept.
+type Kept = { best?: string; pieces?: { id: string; program: string }[] };
+const keptProgram = (current: Kept | undefined) =>
+  current?.pieces?.find((p) => p.id === current.best)?.program;
+
 const verdict = (choice: number, good: boolean, weak = 'It is polite.') => ({
   choice,
   good,
@@ -526,6 +534,7 @@ describe('the bookmark module', () => {
     expect(last.data?.front_art).toBe(toPng(turned(both)));
     expect(last.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
     expect(last.data?.back_art).not.toBe(toPng(turned(both)));
+    // every version that drew stays, with what the art director did
     expect(last.state).toEqual({
       count: 1,
       current: {
@@ -535,14 +544,131 @@ describe('the bookmark module', () => {
         stage: 'done',
         word: 'LOSS',
         idea: 'A mass with a hole cut in it.',
-        program: BOTH,
         verdict: {
           good: true,
           weak: 'Nothing.',
           change: 'Make it risk something.',
         },
+        pieces: [
+          {
+            id: 'd1',
+            word: 'MEMORY',
+            idea: 'Level lines that drift.',
+            program: LINES,
+            bits: pack(lines),
+          },
+          {
+            id: 'd2',
+            word: 'LOSS',
+            idea: 'A mass with a hole cut in it.',
+            program: MASS,
+            bits: pack(mass),
+          },
+          {
+            id: 'd3',
+            word: 'SNOW',
+            idea: 'A field of dots that thickens downward.',
+            program: DOTS,
+            bits: pack(await draw(DOTS)),
+          },
+          {
+            id: 'r1',
+            word: 'LOSS',
+            idea: 'A mass with a hole cut in it.',
+            program: BOTH,
+            bits: pack(both),
+          },
+        ],
+        best: 'r1',
+        picked: 'd2',
+        shown: 'r1',
       },
     });
+  });
+
+  it('lists every version as it is made, and puts any one of them on show', async () => {
+    llm({
+      verdicts: [
+        verdict(2, false),
+        verdict(2, false, 'Still timid.'),
+        verdict(1, false, 'Worse.'),
+      ],
+      revisions: [BOTH, DOTS],
+    });
+    const steps = await generate();
+    const names = (state: object) =>
+      choices({ state }).items.map((v) => [v.id, v.label, v.status, v.shown]);
+
+    // while Generate works: the directions, then the choice, then a revision
+    expect(choices({ state: {} })).toEqual({ items: [] });
+    expect(names(steps[0].state)).toEqual([
+      ['d1', 'Direction 1', '', true],
+      ['d2', 'Direction 2', '', false],
+      ['d3', 'Direction 3', '', false],
+    ]);
+    expect(names(steps[1].state)).toEqual([
+      ['d1', 'Direction 1', '', false],
+      ['d2', 'Direction 2', 'Chosen', true],
+      ['d3', 'Direction 3', '', false],
+    ]);
+
+    // at the end: the second revision drew a line the art director liked
+    // less, so the first revision is the one kept
+    const done = steps.at(-1)?.state as { current: Record<string, unknown> };
+    const listed = choices({ state: done });
+    expect(listed.items.map((v) => [v.id, v.label, v.status, v.shown])).toEqual(
+      [
+        ['d1', 'Direction 1', '', false],
+        ['d2', 'Direction 2', 'Chosen', false],
+        ['d3', 'Direction 3', '', false],
+        ['r1', 'Revision 1', 'Kept', true],
+        ['r2', 'Revision 2', '', false],
+      ],
+    );
+    expect(listed.note).toBe("The art director's doubts: Worse.");
+    const lines = await draw(LINES);
+    expect(listed.items[0].image).toBe(toPng(lines));
+
+    // put the first direction on show: the print's data, and the mark moves
+    const shown = await choose({ state: done, ctx, choice: 'd1' });
+    expect(shown.data).toEqual(
+      bookmarkData({
+        title: 'Norwegian Wood',
+        word: 'MEMORY',
+        number: 1,
+        front: lines,
+        back: turned(lines),
+      }),
+    );
+    expect(
+      choices({ state: shown.state }).items.map((v) => [
+        v.id,
+        v.status,
+        v.shown,
+      ]),
+    ).toEqual([
+      ['d1', '', true],
+      ['d2', 'Chosen', false],
+      ['d3', '', false],
+      ['r1', 'Kept', false],
+      ['r2', '', false],
+    ]);
+    // a version whose program draws its own back gets that back
+    const both = await choose({ state: shown.state, ctx, choice: 'r1' });
+    expect(both.data.back_art).toBe(toPng(await draw(BOTH, { back: true })));
+    // the piece that was kept is still the one the next Generate knows of
+    expect(both.state.current).toMatchObject({
+      best: 'r1',
+      shown: 'r1',
+      word: 'LOSS',
+    });
+
+    await expect(choose({ state: done, ctx, choice: 'r9' })).rejects.toThrow(
+      'That version is not there.',
+    );
+    await expect(
+      choose({ state: steps[1].state, ctx, choice: 'd1' }),
+    ).rejects.toThrow('Wait until Generate is ready.');
   });
 
   it('stops at the pick when the art director calls it good', async () => {
@@ -575,9 +701,10 @@ describe('the bookmark module', () => {
       note: 'Ready, with doubts: It could serve any book.',
     });
     expect(steps.at(-1)?.state.current).toMatchObject({
-      program: BOTH,
+      best: 'r2',
       verdict: { good: false },
     });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(BOTH);
     // the second revision answered the second verdict
     expect(calls('revise')[1].prompt).toContain(
       'What is weak: Still a pattern.',
@@ -593,7 +720,7 @@ describe('the bookmark module', () => {
       revisions: [MASS],
     });
     let steps = await generate();
-    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
     expect(steps.at(-1)?.note).toBe(
       'Ready, with doubts: The revision lost its nerve.',
     );
@@ -607,7 +734,7 @@ describe('the bookmark module', () => {
       more: false,
       note: 'Ready, with doubts: Flat.',
     });
-    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
   });
 
   it('leaves out a direction that does not draw, and fails when none does', async () => {
@@ -771,7 +898,7 @@ describe('the bookmark module', () => {
       more: false,
       note: 'Ready, with doubts: Timid.',
     });
-    expect(steps.at(-1)?.state.current).toMatchObject({ program: MASS });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(MASS);
   });
 
   it('a new Generate for the same book asks for other directions, under the same number', async () => {
@@ -852,7 +979,7 @@ describe('the bookmark module', () => {
       // the title reaches the template escaped, so it prints as text
       title: 'A &lt;i&gt;title&lt;/i&gt; &amp; more',
     });
-    expect(steps.at(-1)?.state.current).toMatchObject({ program: LINES });
+    expect(keptProgram(steps.at(-1)?.state.current)).toBe(LINES);
     expect(
       [
         'The Old Man and the Sea',
@@ -978,8 +1105,83 @@ describe('slips.prepare and slips.run', () => {
     const record = await getPlugin(a.id, 'bookmark');
     expect(record.lastRunAt).toEqual(expect.any(String));
     expect(record.lastError).toBeNull();
-    // the finished state is small: no pictures are kept in it
-    expect(JSON.stringify(record.state).length).toBeLessThan(2000);
+
+    // the page gets every version, and the owner can put another on show
+    const got = await slipsGet(a.caller, { id: 'bookmark' });
+    expect(got.module).toMatchObject({ chooses: true });
+    expect(
+      got.choices.items.map(
+        (v: { id: string; status: string; shown: boolean }) => [
+          v.id,
+          v.status,
+          v.shown,
+        ],
+      ),
+    ).toEqual([
+      ['d1', '', false],
+      ['d2', 'Chosen', false],
+      ['d3', '', false],
+      ['r1', 'Kept', true],
+    ]);
+    expect(
+      await slipsChoose(a.caller, { id: 'bookmark', choice: 'd3' }),
+    ).toEqual({ chosen: 'd3' });
+    const dots = await draw(DOTS);
+    expect((await stored(a.caller))?.data).toMatchObject({
+      concept: 'SNOW',
+      front_art: toPng(turned(dots)),
+    });
+    const after = await slipsGet(a.caller, { id: 'bookmark' });
+    expect(
+      after.choices.items
+        .filter((v: { shown: boolean }) => v.shown)
+        .map((v: { id: string }) => v.id),
+    ).toEqual(['d3']);
+    await expect(
+      slipsChoose(a.caller, { id: 'bookmark', choice: 'nope' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    // a slip with no versions has none to list or to choose
+    expect((await slipsGet(a.caller, { id: 'morning-brief' })).choices).toEqual(
+      { items: [] },
+    );
+    await expect(
+      slipsChoose(a.caller, { id: 'morning-brief', choice: 'd1' }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('Print during Generate prints the piece on show and does not undo a step', async () => {
+    const a = await registered();
+    await slipsSaveConfig(a.caller, {
+      id: 'bookmark',
+      config: { title: 'Dune' },
+    });
+    // the art director answers only when the test lets it
+    let answer = (_: object) => {};
+    generateObject.mockImplementation(async (req: Req) => {
+      if (kind(req) === 'write') return { directions: DIRECTIONS };
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    await slipsPrepare(a.caller, { id: 'bookmark' });
+
+    // the pick is in flight when the owner prints: the first direction prints
+    const pick = slipsPrepare(a.caller, { id: 'bookmark', resume: true });
+    await vi.waitFor(() => expect(calls('verdict')).toHaveLength(1));
+    await slipsRun(a.caller, { id: 'bookmark' });
+    const lines = await draw(LINES);
+    const [job] = (await jobsList(a.caller)) as { id: string }[];
+    expect(job).toMatchObject({ name: 'Bookmark: Dune' });
+    answer(verdict(2, true));
+    expect(await pick).toEqual({ prepared: 'bookmark', more: false });
+
+    // the step that finished after the print stands, and so does the print
+    const record = await getPlugin(a.id, 'bookmark');
+    expect(record.state.current).toMatchObject({ stage: 'done', best: 'd2' });
+    expect(record.lastRunAt).toEqual(expect.any(String));
+    expect((await stored(a.caller))?.data).not.toMatchObject({
+      front_art: toPng(turned(lines)),
+    });
   });
 
   it('a step with nothing to show leaves the stored sample as it was', async () => {
