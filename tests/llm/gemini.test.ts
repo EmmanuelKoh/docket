@@ -193,6 +193,53 @@ describe('classifyMessage request', () => {
     expect('thinkingConfig' in plain.generationConfig).toBe(false);
   });
 
+  it('reports the tokens a reply was billed for, also when the reply cannot be used', async () => {
+    const schema = z.object({ ok: z.boolean() });
+    const used: object[] = [];
+    const onUsage = (u: object) => used.push(u);
+    const usageMetadata = {
+      promptTokenCount: 1200,
+      candidatesTokenCount: 300,
+      thoughtsTokenCount: 4500,
+      cachedContentTokenCount: 100,
+      totalTokenCount: 6000,
+    };
+    stubGemini(
+      () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: JSON.stringify({ ok: true }) }] } },
+            ],
+            usageMetadata,
+          }),
+          { status: 200 },
+        ),
+    );
+    await generateObject({ schema, prompt: 'Count.', onUsage });
+    expect(used).toEqual([
+      { input: 1200, output: 300, thinking: 4500, cached: 100 },
+    ]);
+
+    // no candidate text: the tokens were billed all the same
+    stubGemini(
+      () =>
+        new Response(JSON.stringify({ candidates: [], usageMetadata }), {
+          status: 200,
+        }),
+    );
+    await expect(
+      generateObject({ schema, prompt: 'Count.', onUsage }),
+    ).rejects.toThrow('no candidate text');
+    expect(used).toHaveLength(2);
+
+    // a reply with no count, and a caller that does not ask: nothing happens
+    stubGemini(() => geminiReply({ ok: true }));
+    await generateObject({ schema, prompt: 'Count.', onUsage });
+    await generateObject({ schema, prompt: 'Count.' });
+    expect(used).toHaveLength(2);
+  });
+
   it('a per-call model overrides GEMINI_MODEL in the URL', async () => {
     const calls = stubGemini(() =>
       geminiReply({ is_task: false, confidence: 0.9, tasks: [] }),

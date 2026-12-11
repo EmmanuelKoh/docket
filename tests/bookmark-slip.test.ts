@@ -23,6 +23,7 @@ import {
   vi,
 } from 'vitest';
 import { z } from 'zod';
+import { configFields } from '@/app/_lib/slip-data';
 import { toGeminiSchema } from '@/lib/llm/gemini.js';
 import { userCaller } from '@/lib/ops/caller.js';
 import { jobsList } from '@/lib/ops/jobs.js';
@@ -586,10 +587,18 @@ describe('the bookmark module', () => {
     expect(generateObject).toHaveBeenCalledTimes(5);
 
     // every call: the first of the slip's models, at the temperature
-    // Gemini asks for, with a schema the provider takes
+    // Gemini asks for, with a schema the provider takes. Each names how
+    // much to think: the designer the slip's setting, the art director
+    // and the head the least
+    expect(calls().map((req) => [kind(req), req.thinking])).toEqual([
+      ['write', 'medium'],
+      ['verdict', 'low'],
+      ['revise', 'medium'],
+      ['verdict', 'low'],
+      ['head', 'low'],
+    ]);
     for (const req of calls()) {
       expect(req).toMatchObject({ model: 'gemini-strong', temperature: 1 });
-      expect(req.thinking).toBeUndefined();
       expect(
         toGeminiSchema(z.toJSONSchema(req.schema, { io: 'input' })).type,
       ).toBe('OBJECT');
@@ -1063,8 +1072,8 @@ describe('the bookmark module', () => {
       'The piece is WELL (A shaft that darkens downward.). It starts from this in the book: The well in the meadow.',
     );
 
-    // the owner's Refine may replace the idea too; a designer that gives
-    // no source, word or idea keeps the piece's own
+    // the owner's Refine is a small step: it keeps the idea, the word and
+    // the source, also when the designer sends others
     generateObject.mockReset();
     generateObject.mockImplementation(async () => ({
       source: 'The firefly on the roof.',
@@ -1078,27 +1087,15 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: 'Use the firefly.' },
     });
-    expect(refined.data).toMatchObject({ concept: 'FIREFLY' });
+    expect(Object.keys(calls('revise')[0].schema.shape)).toEqual(['program']);
+    expect(calls('revise')[0].prompt).not.toContain('replace the idea');
+    expect(refined.data).toMatchObject({ concept: 'WELL' });
     expect(refined.state.current.pieces.at(-1)).toMatchObject({
       id: 'u1',
-      word: 'FIREFLY',
-      source: 'The firefly on the roof.',
-    });
-    // the piece the next Generate knows of is still the one that was kept
-    expect(refined.state.current).toMatchObject({ word: 'WELL', best: 'r1' });
-    generateObject.mockReset();
-    llm({ revisions: [LINES] });
-    const plain = await prepare({
-      config,
-      state: refined.state,
-      ctx,
-      request: { part: 'art', note: '' },
-    });
-    expect(plain.state.current.pieces.at(-1)).toMatchObject({
-      id: 'u2',
-      word: 'FIREFLY',
-      idea: 'One dot of light over the roofs.',
-      source: 'The firefly on the roof.',
+      word: 'WELL',
+      idea: 'A shaft that darkens downward.',
+      source: 'The well in the meadow.',
+      program: DOTS,
     });
   });
 
@@ -1345,6 +1342,168 @@ describe('the bookmark module', () => {
       'low',
       'low',
     ]);
+  });
+
+  it('asks again with the level in capitals, then with none, when the model refuses the thinking level', async () => {
+    // this model takes the level only in capitals
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
+    let answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (req.thinking && req.thinking !== req.thinking.toUpperCase())
+        throw new Error('Gemini 400: Invalid value at "thinking_level"');
+      return answer?.(req);
+    });
+    let steps = await generate();
+    // refused once, then capitals for the rest of the work: the same model
+    // answered, so no other model was tried
+    expect(calls().map((req) => [req.model, req.thinking])).toEqual([
+      ['gemini-strong', 'medium'],
+      ['gemini-strong', 'MEDIUM'],
+      ['gemini-strong', 'LOW'],
+      ['gemini-strong', 'MEDIUM'],
+      ['gemini-strong', 'LOW'],
+      ['gemini-strong', 'LOW'],
+    ]);
+    expect(steps.at(-1)?.note).toBeUndefined();
+
+    // this one takes no level at all: twice refused, then none is sent,
+    // and the page says that the thinking was not held down
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
+    answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (req.thinking)
+        throw new Error('Gemini 400: Unknown name "thinkingLevel"');
+      return answer?.(req);
+    });
+    steps = await generate();
+    expect(calls().map((req) => req.thinking)).toEqual([
+      'medium',
+      'MEDIUM',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(steps.at(-1)?.note).toBe(
+      'Ready. See the preview. Gemini did not take the thinking level, so it thought as much as it chose.',
+    );
+
+    // a 400 on a request with no level left to drop is the caller's to see
+    generateObject.mockReset();
+    generateObject.mockRejectedValue(new Error('Gemini 400: bad request'));
+    await expect(prepare({ config, state: {}, ctx })).rejects.toThrow(
+      'Gemini 400',
+    );
+    expect(generateObject).toHaveBeenCalledTimes(3);
+
+    // the designer's level is the owner's setting; anything else is medium
+    for (const [setting, level] of [
+      ['high', 'high'],
+      [' LOW ', 'low'],
+      ['xhigh', 'medium'],
+      ['', 'medium'],
+    ]) {
+      generateObject.mockReset();
+      llm();
+      await prepare({
+        config: { ...config, thinking: setting },
+        state: {},
+        ctx,
+      });
+      expect(calls('write')[0].thinking).toBe(level);
+    }
+
+    // "default": no call names a level, and each model thinks as it does
+    // by itself; only a slow call still asks for less
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
+    await generate({}, { ...config, thinking: ' Default ' });
+    expect(calls().map((req) => req.thinking)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
+    // the slip's own list starts with the model that a free key can use
+    const module = await import('@/plugins/bookmark.js');
+    expect(module.defaults.config).toMatchObject({
+      geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash',
+      thinking: 'medium',
+    });
+  });
+
+  it('counts the calls and the tokens of a Generate and of a Refine, and says them on the page', async () => {
+    llm({
+      verdicts: [verdict(1, false, 'Flat.'), verdict(2, true, 'Nothing.')],
+      revisions: [MASS],
+    });
+    const answer = generateObject.getMockImplementation();
+    // the provider reports what it billed for each reply
+    type Counted = Req & { onUsage?: (used: object) => void };
+    generateObject.mockImplementation(async (req: Counted) => {
+      req.onUsage?.({ input: 2000, output: 500, thinking: 1500, cached: 0 });
+      return answer?.(req);
+    });
+    const steps = await generate();
+    expect(steps.at(-1)?.note).toBe(
+      'Ready. See the preview. Used 5 calls and 20,000 tokens: 10,000 in, 2,500 out, 7,500 thinking.',
+    );
+    expect(steps.at(-1)?.state.current.spent).toEqual({
+      calls: 5,
+      input: 10_000,
+      output: 2500,
+      thinking: 7500,
+    });
+    // the count stays on the page after the status line is gone
+    expect(choices({ state: steps.at(-1)?.state }).note).toBe(
+      'Generate 1: Used 5 calls and 20,000 tokens: 10,000 in, 2,500 out, 7,500 thinking.',
+    );
+
+    // a Refine counts its own
+    generateObject.mockImplementation(async (req: Counted) => {
+      req.onUsage?.({ input: 2000, output: 500, thinking: 1500, cached: 0 });
+      return { runs: false, program: BAND };
+    });
+    const refined = await prepare({
+      config,
+      state: steps.at(-1)?.state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(refined.note).toBe(
+      'Refined the head. See the preview. Used 1 call and 4,000 tokens: 2,000 in, 500 out, 1,500 thinking.',
+    );
+    expect(refined.state.current.spent).toMatchObject({ calls: 5 }); // the Generate's
+
+    // a call that was dropped as slow is counted, and said: it can be
+    // billed though nothing came back
+    generateObject.mockReset();
+    generateObject.mockRejectedValueOnce(
+      new Error('Gemini timed out after 45s'),
+    );
+    generateObject.mockImplementation(async (req: Counted) => {
+      req.onUsage?.({ input: 100, output: 50, thinking: 0 });
+      return { runs: false, program: BAND };
+    });
+    const slow = await prepare({
+      config,
+      state: steps.at(-1)?.state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    const again = await prepare({
+      config,
+      state: slow.state,
+      ctx,
+      resume: true,
+    });
+    expect(again.note).toBe(
+      'Refined the head. See the preview. Used 2 calls and 150 tokens: 100 in, 50 out, 0 thinking. 1 slow call was dropped and can be billed too.',
+    );
   });
 
   it('passes over a model the key cannot use, for the rest of the Generate, and says who answered', async () => {
@@ -1918,7 +2077,16 @@ describe('the bookmark module', () => {
     expect(req.prompt).toContain(
       'The reader who will use this bookmark has looked at the piece and asks:\nMake it rain.',
     );
-    expect(req.prompt).not.toContain('The art director');
+    // with what the art director said of this version and would change,
+    // and the order to keep the piece
+    expect(req.prompt).toContain(
+      "The art director, who saw the picture, the book's title and the word, said of it: Too even.\nWhat it would change: Make it risk something.",
+    );
+    expect(req.prompt).toContain(
+      'Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. Answer the reader first, and the art director where the two agree. Return the whole program.',
+    );
+    expect(req.prompt).not.toContain('as deeply as it needs');
+    expect(req.thinking).toBe('medium');
     expect(req.images).toEqual([
       { mimeType: 'image/png', data: toPng(lines, 2).split(',')[1] },
     ]);
@@ -1979,19 +2147,19 @@ describe('the bookmark module', () => {
     expect(again.data?.back_art).toBe(toPng(await draw(BOTH, { back: true })));
   });
 
-  it('refines with no note to the art director’s doubts, or to the designer’s own second look', async () => {
-    // the kept piece, with doubts on record: they stand in for a note
+  it('refines with no note to what the art director said of the version on show, or to one weakness the designer finds', async () => {
+    // the kept piece: its remark, and what the art director would change
     let state = await finished('Too even.');
     llm({ revisions: [DOTS] });
     await prepare({ config, state, ctx, request: { part: 'art', note: '' } });
     expect(calls('revise')[0].prompt).toContain(
-      "The art director, who saw only the picture and the book's title, says:\nWhat is weak: Too even.",
+      'said of it: Too even.\nWhat it would change: Make it risk something.',
     );
-    expect(calls('revise')[0].prompt).toContain(
-      'Revise the program to answer the art director.',
-    );
+    expect(calls('revise')[0].prompt).toContain('Answer the art director.');
+    expect(calls('revise')[0].prompt).not.toContain('The reader who');
 
-    // another version on show: the doubts were not about it
+    // another version on show, of which nothing was said: the designer
+    // finds the one thing itself, and still keeps the piece
     generateObject.mockReset();
     llm({ revisions: [DOTS] });
     const other = await choose({ state, ctx, choice: '1.d2' });
@@ -2002,17 +2170,42 @@ describe('the bookmark module', () => {
       request: { part: 'art', note: '' },
     });
     expect(calls('revise')[0].prompt).toContain(
-      'No one has said what to change. Look at the piece as an art director would',
+      'No one has said what to change. Look at the picture as an art director would',
     );
-    expect(calls('revise')[0].prompt).not.toContain('What is weak');
-
-    // the art director was satisfied: the same
-    state = await finished('');
-    llm({ revisions: [DOTS] });
-    await prepare({ config, state, ctx, request: { part: 'art', note: '' } });
     expect(calls('revise')[0].prompt).toContain(
-      'No one has said what to change.',
+      'This is a small step, not a new piece',
     );
+    expect(calls('revise')[0].prompt).toContain('Mend that one thing.');
+    expect(calls('revise')[0].prompt).not.toContain('said of it');
+
+    // a note and no remark: the reader alone
+    generateObject.mockReset();
+    llm({ revisions: [DOTS] });
+    await prepare({
+      config,
+      state: other.state,
+      ctx,
+      request: { part: 'art', note: 'Thicker.' },
+    });
+    expect(calls('revise')[0].prompt).toContain('Answer the reader. Return');
+
+    // a remark that belongs to another verdict brings no "would change"
+    state = await finished('');
+    const refined = await prepare({
+      config,
+      state: {
+        ...state,
+        current: {
+          ...state.current,
+          verdict: { good: false, weak: 'Other.', change: 'Other change.' },
+        },
+      },
+      ctx,
+      request: { part: 'art', note: '' },
+    }).catch(() => null);
+    expect(refined).toBeNull(); // the test LLM has no revision to give
+    expect(calls('revise')[0].prompt).toContain('said of it: Nothing.');
+    expect(calls('revise')[0].prompt).not.toContain('What it would change');
   });
 
   it('refines the head on show, or makes one for a piece that has none, and keeps the artwork', async () => {
@@ -2749,6 +2942,53 @@ describe('slips.prepare and slips.run', () => {
     expect(await jobsList(a.caller)).toHaveLength(0);
     // a failed prepare leaves the stored sample alone
     expect((await stored(a.caller))?.data).toEqual(reference.data);
+  });
+
+  it("offers the designer's thinking as a list of fixed values, and saves no other value", async () => {
+    const a = await registered();
+    const { module, record } = await slipsGet(a.caller, { id: 'bookmark' });
+    expect(module.configOptions).toEqual({
+      thinking: ['low', 'medium', 'high', 'default'],
+    });
+    expect(record.config.thinking).toBe('medium');
+
+    // the page builds a list for that key and a plain field for the others
+    const fields = configFields(
+      record.config,
+      module.configLabels,
+      module.configOptions,
+    );
+    expect(fields.find((f) => f.key === 'thinking')).toEqual({
+      key: 'thinking',
+      label: 'designer thinking',
+      multiline: false,
+      value: 'medium',
+      options: ['low', 'medium', 'high', 'default'],
+    });
+    expect(fields.find((f) => f.key === 'title')?.options).toBeUndefined();
+
+    const saved = await slipsSaveConfig(a.caller, {
+      id: 'bookmark',
+      config: { thinking: 'default' },
+    });
+    expect(saved.record.config.thinking).toBe('default');
+    await expect(
+      slipsSaveConfig(a.caller, {
+        id: 'bookmark',
+        config: { thinking: 'maximum' },
+      }),
+    ).rejects.toMatchObject({
+      code: 'invalid',
+      message:
+        'thinking must be one of: low, medium, high, default (not saved)',
+    });
+    expect(
+      (await slipsGet(a.caller, { id: 'bookmark' })).record.config.thinking,
+    ).toBe('default');
+    // a module with no fixed values offers none
+    expect(
+      (await slipsGet(a.caller, { id: 'morning-brief' })).module.configOptions,
+    ).toEqual({});
   });
 
   it('refuses a slip that is off, a module without the step, and an unknown id', async () => {
