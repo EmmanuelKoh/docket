@@ -531,7 +531,8 @@ Slip page: one machine body. Nothing sits loose on the mat.
   one set of versions, each set is a row under its name, engraved soft
   ("Generate 3", "Heads"), the newest set first. A version whose picture
   is not the usual field keeps its own proportion at the same width (a
-  head is a strip 132px wide and 30px tall).
+  head is a strip 132px wide and 30px tall). The first of the heads is
+  "No head": a bare strip with the rule, which is what then prints.
 - When the slip can refine parts of the version on show, the Versions
   plate ends with a Note field (the kit's Field, with the hint "What to
   change in the version on show. You can leave it empty.") and, at the

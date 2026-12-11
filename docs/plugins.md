@@ -224,7 +224,9 @@ cannot pass because of its explanation. If the art director is not
 satisfied at the end, the status line gives its last objection. Select
 Generate again for a different piece, or refine this one.
 
-The instructions for the head tell Gemini what the head is for. It is a
+The designer of the artwork and the art director get the same
+instructions as before there was a head. The head has its own
+instructions. They tell Gemini what the head is for. It is a
 second, small picture that answers the artwork. A reader must be able to
 recognize it on the closed book. It is not an icon and not a strip of
 texture.
@@ -245,6 +247,8 @@ version that the preview shows.
 - The result is a new version, and the preview shows it. The other
   versions stay.
 - A piece with no head has a Make head key in place of Refine head.
+- If the head on show was made for a different artwork, Refine head makes
+  it for the artwork on show.
 
 One Refine is one call to Gemini. If the new program does not run, the
 designer gets the fault and tries one more time. That is a second call.
@@ -269,7 +273,8 @@ book starts a new list.
 
 Select a version to show it. The heads are a set of their own: you
 select the artwork and the head separately, and each one stays when you
-change the other. The art director's last objection stays below the
+change the other. The first of the heads is No head. Select it to print
+the rule in place of a head. The art director's last objection stays below the
 versions.
 
 ![The Versions plate after one Generate and two refinements: a row of six small pieces of paper with three directions, two revisions and one refinement, a set named Heads with two strips, the words Chosen, Kept or Shown under some of them, then a Note field and the keys Refine artwork and Refine head](images/bookmark-versions.jpg)

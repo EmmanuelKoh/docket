@@ -696,6 +696,7 @@ describe('the bookmark module', () => {
         ['1.d3', 'Direction 3', '', false],
         ['1.r1', 'Revision 1', 'Kept', true],
         ['1.r2', 'Revision 2', '', false],
+        ['h0', 'No head', '', false],
         ['1.h1', 'Head 1', '', true],
       ],
     );
@@ -740,6 +741,7 @@ describe('the bookmark module', () => {
       ['1.d3', '', false],
       ['1.r1', 'Kept', false],
       ['1.r2', '', false],
+      ['h0', '', false],
       ['1.h1', '', true],
     ]);
     // a version whose program draws its own back gets that back
@@ -860,7 +862,7 @@ describe('the bookmark module', () => {
     expect(steps.at(-1)?.state.current.lost).toBeUndefined();
     expect(
       choices({ state: steps.at(-1)?.state }).items.map((v) => v.id),
-    ).toEqual(['1.d1', '1.d2', '1.d3', '1.r1', '1.h1']);
+    ).toEqual(['1.d1', '1.d2', '1.d3', '1.r1', 'h0', '1.h1']);
 
     // broken twice: the round is given up, and the page says why
     generateObject.mockReset();
@@ -1184,7 +1186,7 @@ describe('the bookmark module', () => {
     const first = (await generate()).at(-1);
     expect(sets(choices({ state: first?.state }).items)).toEqual({
       '': ['1.d1', '1.d2 Kept shown', '1.d3', '1.r1'],
-      Heads: ['1.h1 shown'],
+      Heads: ['h0', '1.h1 shown'],
     });
 
     // a second for the same book: both sets, the newest first
@@ -1194,7 +1196,7 @@ describe('the bookmark module', () => {
     expect(second?.state.current).toMatchObject({ run: 2, number: 1 });
     expect(sets(choices({ state: second?.state }).items)).toEqual({
       'Generate 2': ['2.d1', '2.d2', '2.d3 Chosen', '2.r1 Kept shown'],
-      'Generate 2, heads': ['2.h1 shown'],
+      'Generate 2, heads': ['h0', '2.h1 shown'],
       'Generate 1': ['1.d1', '1.d2 Kept', '1.d3', '1.r1'],
       'Generate 1, heads': ['1.h1'],
     });
@@ -1283,7 +1285,7 @@ describe('the bookmark module', () => {
     expect(other?.state.current).toMatchObject({ run: 1, number: 2, past: [] });
     expect(sets(choices({ state: other?.state }).items)).toEqual({
       '': ['1.d1 Kept shown', '1.d2', '1.d3', '1.r1'],
-      Heads: ['1.h1 shown'],
+      Heads: ['h0', '1.h1 shown'],
     });
   });
 
@@ -1326,6 +1328,7 @@ describe('the bookmark module', () => {
       'Generate 2',
       'Generate 2',
       'Generate 2',
+      'Generate 2, heads',
       'Generate 2, heads',
       'Generate 1',
       'Generate 1',
@@ -1452,6 +1455,7 @@ describe('the bookmark module', () => {
       '1.d3',
       '1.r1',
       '1.u1 shown',
+      'h0',
       '1.h1 shown',
     ]);
     expect(choices({ state: out.state }).items[4]).toMatchObject({
@@ -1491,6 +1495,7 @@ describe('the bookmark module', () => {
     expect(ids(again.state).slice(4)).toEqual([
       '1.u1',
       '1.u2 shown',
+      'h0',
       '1.h1 shown',
     ]);
     // a version that draws its own back gets that back
@@ -1572,6 +1577,7 @@ describe('the bookmark module', () => {
       '1.d2',
       '1.d3',
       '1.r1',
+      'h0',
       '1.h1',
       '1.h2 shown',
     ]);
@@ -1582,6 +1588,53 @@ describe('the bookmark module', () => {
       { id: 'h1', for: 'd1' },
       { id: 'h2', for: 'd1', program: BAND },
     ]);
+
+    // another artwork goes on show and the head stays: the designer is told
+    // that the head was made for another version, and makes it for this one
+    generateObject.mockReset();
+    llm({ heads: [BAND] });
+    const other = await choose({ state, ctx, choice: '1.d2' });
+    const fitted = await prepare({
+      config,
+      state: other.state,
+      ctx,
+      request: { part: 'head', note: 'Keep the sun.' },
+    });
+    const [foreign] = calls('head');
+    expect(foreign.prompt).toContain(
+      'It was made for another version of the artwork.',
+    );
+    expect(foreign.prompt).toContain('asks, of the head:\nKeep the sun.');
+    expect(foreign.prompt).toContain(
+      'Keep from the present head only what still answers the piece.',
+    );
+    expect(foreign.prompt).toContain(`This program draws it:\n\n${MASS}`);
+    expect(fitted.state.current.heads).toMatchObject([
+      { id: 'h1', for: 'd1' },
+      { id: 'h2', for: 'd2' },
+    ]);
+
+    // no head: the owner can always have the plain rule back, and a head
+    // again after that
+    const none = await choose({ state: out.state, ctx, choice: 'h0' });
+    expect(none.state.current).toMatchObject({ shown: '1.d1', head: '' });
+    expect(none.data.front_head).toBeUndefined();
+    expect(none.data.back_head).toBeUndefined();
+    expect(none.data.front_art).toBe(toPng(turned(lines)));
+    const plain = choices({ state: none.state });
+    expect(ids(none.state).slice(4)).toEqual(['h0 shown', '1.h1', '1.h2']);
+    expect(plain.items[4]).toMatchObject({
+      label: 'No head',
+      group: 'Heads',
+      height: HEAD_H,
+    });
+    // its picture is what prints there: bare paper and the rule
+    const rule = inkOf(plain.items[4].image);
+    expect([rule.width, rule.height]).toEqual([ART_W, HEAD_H]);
+    expect(count(rule.bits)).toBe(ART_W * 2);
+    expect(plain.refine?.[1]).toEqual({ id: 'head', label: 'Make head' });
+    const back = await choose({ state: none.state, ctx, choice: '1.h1' });
+    expect(back.data.back_head).toBe(toPng(strip));
 
     // a piece with no head: the first one is made, to the note
     generateObject.mockReset();
@@ -1734,6 +1787,7 @@ describe('the bookmark module', () => {
       '1.u5',
       '1.u6',
       '1.u7 shown',
+      'h0',
       '1.h1 shown',
     ]);
 
@@ -2046,6 +2100,7 @@ describe('slips.prepare and slips.run', () => {
       ['1.d2', 'Chosen', false],
       ['1.d3', '', false],
       ['1.r1', 'Kept', true],
+      ['h0', '', false],
       ['1.h1', '', true],
     ]);
     expect(got.choices.refine).toEqual([

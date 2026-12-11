@@ -108,9 +108,9 @@ export const templates = ['Folded Bookmark'];
 
 const OBJECT = `THE OBJECT
 A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
-printer. Its front carries, from the top: the head, a strip 31 mm wide and 7 mm
-tall; the book's title and its author; and the field for the artwork, 31 mm
-wide and 80 mm tall. The back carries the head, one word and the artwork again.
+printer. The top of its front carries the book's title and one word. Below them
+is the field for the artwork: 31 mm wide and 80 mm tall. The back carries the
+word and the artwork again.
 It is held in the hand and seen at reading distance, at its real size. It lives
 in a book for weeks. Then someone keeps it or throws it away.`;
 
@@ -152,7 +152,9 @@ const JUDGMENT = `JUDGMENT
   symbolism for depth. Do not spend effort on explaining. A strong piece
   survives the removal of its explanation.`;
 
-const PAPER = `THE MATERIAL
+// The facts of the paper. The artwork's brief and the head's share them all
+// but the line about the shape of the field.
+const material = shape => `THE MATERIAL
 - One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
   as a texture: stipple, hatching, a field of dots.
 - Print runs darker than the screen. A dot texture darker than half tone fuses
@@ -161,11 +163,11 @@ const PAPER = `THE MATERIAL
 - The finest line that prints well is 2 dots wide. A lone dot is faint. A
   white line cut into black needs 3 dots to stay open. Lines packed closer
   than 4 dots, centre to centre, fuse into grey.
+${shape}
 - The paper is thin and cheap, and the print fades in a few years.`;
 
-const MATERIAL = `${PAPER}
-- The field is tall and narrow, five to two, and small. Judge the piece at
-  31 mm wide, not enlarged.`;
+const MATERIAL = material(`- The field is tall and narrow, five to two, and small. Judge the piece at
+  31 mm wide, not enlarged.`);
 
 const MEDIUM = `THE MEDIUM
 You write a program in JavaScript that draws the artwork dot by dot. The
@@ -195,7 +197,17 @@ export const BRIEF = [
 // The head's brief. A trial of an earlier wording, which said only how a
 // head looks (fills its strip, is cut by its edges, has mass), got the same
 // close crop with a black wedge for six unlike books. This one says first
-// what the head is for.
+// what the head is for. The artwork's designer and the art director are
+// told nothing of the head: what they read is as it was before there was
+// one.
+const HEAD_OBJECT = `THE OBJECT
+A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
+printer. Its front carries, from the top: the head, a strip 31 mm wide and 7 mm
+tall; the book's title and its author; and the piece of artwork, 31 mm wide and
+80 mm tall. The back carries the head, one word and the artwork again.
+It is held in the hand and seen at reading distance, at its real size. It lives
+in a book for weeks. Then someone keeps it or throws it away.`;
+
 const HEAD = `THE HEAD
 While the book is closed, the top of the bookmark is all that shows above the
 pages: a strip 31 mm wide and 7 mm tall, and often only its top 5 mm. It is
@@ -235,10 +247,9 @@ always false here.`;
 
 export const HEAD_BRIEF = [
   'You make the head of a bookmark, for one book and for the piece of artwork already made for it.',
-  OBJECT, HEAD, READING, JUDGMENT,
-  `${PAPER}
-- The strip is wide and very low, more than four to one, and small. Judge the
-  head at 31 mm wide, not enlarged.`,
+  HEAD_OBJECT, HEAD, READING, JUDGMENT,
+  material(`- The strip is wide and very low, more than four to one, and small. Judge the
+  head at 31 mm wide, not enlarged.`),
 ].join('\n\n');
 
 const DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
@@ -562,9 +573,11 @@ const asked = (note, what) => (note
   : `No one has said what to change. Look at the ${what} as an art director would: at its real size, without its explanation. Decide what is weakest in it and answer that.`);
 
 // What the designer is asked for a head of `piece`: a first one, or the
-// head `old` done again. `note` is the owner's. `repair` is an answer
-// that could not be used, with its fault.
-function headRequest(set, piece, { old, note, repair } = {}) {
+// head `old` done again. `foreign` says that `old` was made for another
+// version of the artwork, so it is to be made for this one and not only
+// revised. `note` is the owner's. `repair` is an answer that could not be
+// used, with its fault.
+function headRequest(set, piece, { old, foreign, note, repair } = {}) {
   const place = setting({ title: set.title, author: set.author, word: piece.word });
   return {
     schema: Program,
@@ -575,14 +588,16 @@ function headRequest(set, piece, { old, note, repair } = {}) {
       bookLine(set),
       `The piece is ${piece.word} (${piece.idea}). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${piece.program}`,
       `On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip, between the same left and right edges. The title and the author are printed in the room between them.`,
-      old ? `The second picture is the head as it is now, at four pixels to a dot. This program draws it:\n\n${old.program}` : '',
+      old ? `The second picture is the head as it is now, at four pixels to a dot.${foreign ? ' It was made for another version of the artwork.' : ''} This program draws it:\n\n${old.program}` : '',
       old ? cannotPrint(old) : '',
-      old ? asked(note, 'head') : note ? `The reader who will use this bookmark asks, of the head:\n${note}` : '',
+      old && !foreign ? asked(note, 'head') : note ? `The reader who will use this bookmark asks, of the head:\n${note}` : '',
       repair
         ? `You answered with the program below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or make the head another way. Return the whole program.`
-        : old
-          ? 'Revise the head to answer that. Change its program as deeply as it needs, and keep what is strong. Return the whole program.'
-          : 'Make the head for this piece, as a finished program.',
+        : old && foreign
+          ? 'Make the head for this piece, as a finished program. Keep from the present head only what still answers the piece.'
+          : old
+            ? 'Revise the head to answer that. Change its program as deeply as it needs, and keep what is strong. Return the whole program.'
+            : 'Make the head for this piece, as a finished program.',
     ].filter(Boolean).join('\n\n'),
   };
 }
@@ -935,6 +950,8 @@ async function refine({ config, state, ctx, request }) {
   const piece = on.art.version;
   const head = j.part === 'head';
   const old = head ? on.head?.version : piece;
+  // A head that stayed on show while another artwork was chosen.
+  const foreign = head && Boolean(old) && !(old.for === piece.id && on.head.run.run === on.art.run.run);
   const what = head ? 'head' : 'artwork';
   const set = { ...settings(config), title: cur.title, author: cur.author };
 
@@ -943,7 +960,7 @@ async function refine({ config, state, ctx, request }) {
     const verdict = !head && !j.note && on.art.ref === `${cur.run}.${cur.best}` && cur.verdict && !cur.verdict.good && cur.verdict.weak ? cur.verdict : undefined;
     try {
       const reply = await ask({ ctx, set, cur: j }, head
-        ? headRequest(set, piece, { old, note: j.note, repair: j.repair })
+        ? headRequest(set, piece, { old, foreign, note: j.note, repair: j.repair })
         : artRequest(set, piece, { verdict, note: j.note, repair: j.repair }));
       j.program = programOf(reply);
       if (!j.program) throw new Error('The model wrote no program. Try again.');
@@ -988,11 +1005,20 @@ async function refine({ config, state, ctx, request }) {
   return { state: { ...state, current: cur }, ...(data ? { data } : {}), more: Boolean(cur.job), note };
 }
 
+// What a face with no head prints at its top: bare paper and the rule.
+const NO_HEAD = 'h0';
+const bare = () => {
+  const dots = new Uint8Array(FACE.wide * HEAD_H);
+  dots.fill(1, FACE.rule * FACE.wide, (FACE.rule + 2) * FACE.wide);
+  return dots;
+};
+
 // The versions, for the slip's page (slips.get): every direction, revision
 // and refinement that drew, as a picture, with the one the art director
 // chose first, the one it kept, and the one on show; then the heads, as
 // a set of their own. When earlier runs are kept too, each set names its
-// run. `refine` lists what the owner may ask to have refined now, each
+// run. Where there are heads, the first of them is "No head": the owner
+// can always print the plain rule in place of a head. `refine` lists what the owner may ask to have refined now, each
 // with the legend of its key. `note` is the art director's last objection
 // when it was not satisfied, and what could not be drawn or made in the
 // latest run.
@@ -1022,6 +1048,10 @@ export function choices({ state }) {
       group: several ? `Generate ${r.run}, heads` : 'Heads',
     })),
   ]);
+  const first = items.findIndex(v => v.height === HEAD_H);
+  if (done && first >= 0) {
+    items.splice(first, 0, { id: NO_HEAD, label: 'No head', status: '', image: toPng(bare()), height: HEAD_H, shown: !on.head, group: items[first].group });
+  }
   const refine = done && on.art
     ? [{ id: 'art', label: 'Refine artwork' }, { id: 'head', label: on.head ? 'Refine head' : 'Make head' }]
     : [];
@@ -1030,18 +1060,20 @@ export function choices({ state }) {
   return { items, ...(refine.length ? { refine } : {}), ...(note ? { note } : {}) };
 }
 
-// Put another version on show (slips.choose): an artwork or a head. What
-// is on show becomes the template's stored sample, so the preview shows
-// it and Print prints it. The other of the two stays as it was.
+// Put another version on show (slips.choose): an artwork, a head, or no
+// head. What is on show becomes the template's stored sample, so the
+// preview shows it and Print prints it. The other of the two stays as it
+// was.
 export async function choose({ state, ctx, choice }) {
   const cur = state?.current;
+  const none = String(choice) === NO_HEAD;
   const [run, id = ''] = String(choice).split('.');
   const from = Array.isArray(cur?.pieces) ? runsOf(cur).find(r => String(r.run) === run) : null;
-  const head = id.startsWith('h');
-  const version = (head ? from?.heads : from?.pieces)?.find(v => v.id === id && drawn(v));
+  const head = none || id.startsWith('h');
+  const version = none ? Array.isArray(cur?.pieces) : (head ? from?.heads : from?.pieces)?.find(v => v.id === id && drawn(v));
   if (!version) throw new Error('That version is not there. Generate again.');
   if (cur.stage !== 'done') throw new Error('Wait until Generate is ready.');
-  const next = { ...cur, [head ? 'head' : 'shown']: `${from.run}.${id}` };
+  const next = { ...cur, [head ? 'head' : 'shown']: none ? '' : `${from.run}.${id}` };
   return { state: { ...state, current: next }, data: await dataOf(next, ctx.log) };
 }
 
