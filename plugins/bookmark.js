@@ -48,10 +48,11 @@
 // any head on show (choose), whatever the art director preferred. The
 // versions of the last three Generates for the same book stay.
 //
-// Refine (slips.prepare with a request) is the owner's own round: the
-// designer revises the artwork or the head on show, to the owner's note
-// when there is one. The result is one more version, put on show. It is
-// one call, and two when the program has to be mended.
+// Refine (slips.prepare with a request) is the owner's own round: a small
+// step on the artwork or the head on show, to what the art director said
+// of it and to the owner's note when there is one. The idea stays. The
+// result is one more version, put on show. It is one call, and two when
+// the program has to be mended.
 //
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
@@ -78,6 +79,10 @@
 //                the next, and the account's default model comes last. A
 //                free key can use both models of the default list, with
 //                a small daily quota, so a Generate is at most ten calls.
+//   thinking     how much the designer thinks before it answers: low,
+//                medium or high. Thinking is billed as output and is most
+//                of what a Generate costs. The art director and the head
+//                always think at low.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
@@ -95,10 +100,10 @@ export const meta = {
 
 export const defaults = {
   enabled: true,
-  config: { title: '', author: '', direction: '', geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash' },
+  config: { title: '', author: '', direction: '', geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash', thinking: 'medium' },
 };
 
-export const configLabels = { geminiModel: 'gemini models' };
+export const configLabels = { geminiModel: 'gemini models', thinking: 'designer thinking' };
 
 // Not plain "Bookmark": an owner may already have a template of that name,
 // and a slip prints with whatever stored template carries its name.
@@ -310,6 +315,7 @@ const Directions = z.object({
     program: z.string().describe(PROGRAM),
   })).describe('Three directions that differ in kind.'),
 });
+const Program = z.object({ program: z.string().describe(PROGRAM) });
 // A revision of a piece. It carries the piece's source, word and idea, or
 // new ones when the designer replaces the idea.
 const Revision = z.object({
@@ -488,7 +494,13 @@ const settings = config => ({
   author: String(config.author ?? '').trim().slice(0, 80),
   direction: String(config.direction ?? '').trim().slice(0, 300),
   models: String(config.geminiModel ?? '').split(',').map(m => m.trim()).filter(Boolean).slice(0, 4),
+  thinking: LEVELS.includes(String(config.thinking ?? '').trim().toLowerCase()) ? String(config.thinking).trim().toLowerCase() : 'medium',
 });
+// The thinking levels that every Gemini of the list takes. The designer's
+// is the owner's setting. The art director and the head think at the
+// lowest: they look and say a sentence, or draw 56 rows.
+const LEVELS = ['low', 'medium', 'high'];
+const LEAST = 'low';
 
 const MAX_ROUNDS = 2; // revisions the art director may ask for
 const KEEP_RUNS = 3; // Generates of one book whose versions stay on the slip's page
@@ -525,26 +537,50 @@ const stored = v => (isHead(v)
 // and the account's default model answers when all are out. cur.by is the
 // model that answered ('' for the default).
 //
-// After a slow call the request carries a thinking level (cur.thinking).
-// A model that answers that with a 400 does not take the level the way it
-// is sent: it is asked again without one, and is sent none after that
-// (cur.plain), so a newer model cannot fail on the second try alone.
+// Every request names a thinking level (req.thinking): thinking is billed
+// as output and is most of what the work costs. After a slow call every
+// request asks for the lowest (cur.thinking). The provider's documents do
+// not settle how a newer model wants the level written in this request
+// form, so a model that answers a request with a 400 is asked again with
+// the level in capitals, then with none, and the way that worked is kept
+// for the rest of the work (cur.way).
+//
+// cur.spent counts the work: the calls made, and the tokens the provider
+// says it billed for them.
+const WAYS = ['lower', 'upper', 'none'];
 async function ask(job, req) {
   const { ctx, set, cur } = job;
-  const send = model => ctx.llm.generateObject({
-    ...req,
-    temperature: TEMPERATURE,
-    ...(cur.thinking && !cur.plain ? { thinking: cur.thinking } : {}),
-    ...(model ? { model } : {}),
-  });
+  const { thinking: asked, ...rest } = req;
+  const level = cur.thinking === LEAST ? LEAST : asked;
+  cur.spent ??= { calls: 0, input: 0, output: 0, thinking: 0 };
+  const send = (model) => {
+    const way = cur.way ?? WAYS[0];
+    const thinking = !level || way === 'none' ? '' : way === 'upper' ? level.toUpperCase() : level;
+    cur.spent.calls += 1;
+    return ctx.llm.generateObject({
+      ...rest,
+      temperature: TEMPERATURE,
+      ...(thinking ? { thinking } : {}),
+      ...(model ? { model } : {}),
+      onUsage: (used) => {
+        for (const part of ['input', 'output', 'thinking']) cur.spent[part] += Number(used?.[part]) || 0;
+      },
+    }).catch((err) => {
+      // dropped here, and perhaps billed there all the same
+      if (/timed out/.test(err.message)) cur.spent.lost = (cur.spent.lost ?? 0) + 1;
+      throw err;
+    });
+  };
   const call = async (model) => {
-    try {
-      return await send(model);
-    } catch (err) {
-      if (!cur.thinking || cur.plain || !/^Gemini 400\b/.test(err.message)) throw err;
-      ctx.log(`! the thinking level was refused (${err.message.slice(0, 80)}); asking without it`);
-      cur.plain = true;
-      return send(model);
+    for (;;) {
+      try {
+        return await send(model);
+      } catch (err) {
+        const way = cur.way ?? WAYS[0];
+        if (!level || way === 'none' || !/^Gemini 400\b/.test(err.message)) throw err;
+        cur.way = WAYS[WAYS.indexOf(way) + 1];
+        ctx.log(`! the thinking level was refused (${err.message.slice(0, 80)}); asking again with ${cur.way === 'none' ? 'none' : 'it in capitals'}`);
+      }
     }
   };
   cur.out ??= [];
@@ -564,6 +600,17 @@ async function ask(job, req) {
   cur.by = '';
   return reply;
 }
+
+// What the work cost, in a sentence for the owner: nothing is said when
+// the provider gave no count.
+function usedLine(spent) {
+  const tokens = spent ? spent.input + spent.output + spent.thinking : 0;
+  if (!tokens) return '';
+  const n = v => Math.round(v).toLocaleString('en-US');
+  const lost = spent.lost ? ` ${spent.lost} slow ${spent.lost === 1 ? 'call was' : 'calls were'} dropped and can be billed too.` : '';
+  return ` Used ${spent.calls} ${spent.calls === 1 ? 'call' : 'calls'} and ${n(tokens)} tokens: ${n(spent.input)} in, ${n(spent.output)} out, ${n(spent.thinking)} thinking.${lost}`;
+}
+const wayLine = cur => (cur.way === 'none' ? ' Gemini did not take the thinking level, so it thought as much as it chose.' : '');
 
 const byId = (cur, id) => cur.pieces.find(p => p.id === id);
 // The source, the word and the idea that a revision of `piece` carries:
@@ -738,6 +785,7 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
   const place = setting({ title: set.title, author: set.author, word: piece.word });
   return {
     schema: HeadProgram,
+    thinking: LEAST,
     images: [picture(piece), ...(old ? [picture(old)] : [])],
     prompt: [
       HEAD_BRIEF,
@@ -753,17 +801,24 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
         : old && foreign
           ? 'Make the head for this piece, as a finished program. Keep from the present head only what still answers the piece.'
           : old
-            ? 'Revise the head to answer that. Change its program as deeply as it needs, and keep what is strong. Return the whole program.'
+            ? 'Refine the head to answer that. This is a small step, not a new head: keep what it shows and how it sits in its strip, and leave every part of the program that is not concerned as it is. Return the whole program.'
             : 'Make the head for this piece, as a finished program.',
     ].filter(Boolean).join('\n\n'),
   };
 }
 
-// What the designer is asked to revise a piece: to answer the art
-// director's `verdict`, or the owner's `note`, or its own second look.
-function artRequest(set, piece, { verdict, note, repair } = {}) {
+// What the designer is asked for the owner's Refine of a piece: a small
+// step on the version on show, not a new piece. It gets what the art
+// director said of that version (`change` is what it would change, when
+// that is known) and the owner's `note`. The idea, the word and the
+// composition stay: a new idea is what Generate is for. An earlier
+// wording, the automatic revision's "change it as deeply as it needs",
+// gave the owner a different picture at every press.
+function refineRequest(set, piece, { note, change, repair } = {}) {
+  const said = piece.review;
   return {
-    schema: Revision,
+    schema: Program,
+    thinking: set.thinking,
     images: [picture(piece)],
     prompt: [
       BRIEF,
@@ -773,12 +828,36 @@ function artRequest(set, piece, { verdict, note, repair } = {}) {
       fromBook(piece),
       'The picture is what it draws: the front, at two pixels to a dot.',
       cannotPrint(piece),
-      verdict
-        ? `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${verdict.weak}\nWhat to change: ${verdict.change}`
-        : asked(note, 'piece'),
+      said ? `The art director, who saw the picture, the book's title and the word, said of it: ${said}${change ? `\nWhat it would change: ${change}` : ''}` : '',
+      note ? `The reader who will use this bookmark has looked at the piece and asks:\n${note}` : '',
+      note || said ? '' : 'No one has said what to change. Look at the picture as an art director would: at its real size, without its explanation. Decide the one thing that is weakest in it.',
+      repair
+        ? `You answered with the program below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it. Return the whole program.`
+        : `Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. ${note ? (said ? 'Answer the reader first, and the art director where the two agree.' : 'Answer the reader.') : said ? 'Answer the art director.' : 'Mend that one thing.'} Return the whole program.`,
+    ].filter(Boolean).join('\n\n'),
+  };
+}
+
+// What the designer is asked in a Generate, to revise the piece that the
+// art director chose: to answer its `verdict`. This revision may go deep,
+// and may replace the idea.
+function artRequest(set, piece, { verdict, repair } = {}) {
+  return {
+    schema: Revision,
+    thinking: set.thinking,
+    images: [picture(piece)],
+    prompt: [
+      BRIEF,
+      MEDIUM,
+      bookLine(set),
+      `This is your program for the piece ${piece.word} (${piece.idea}):\n\n${piece.program}`,
+      fromBook(piece),
+      'The picture is what it draws: the front, at two pixels to a dot.',
+      cannotPrint(piece),
+      `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${verdict.weak}\nWhat to change: ${verdict.change}`,
       repair
         ? `You answered with the revision below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or revise the piece another way. Return the whole program, with the source, the word and the idea that go with it.`
-        : `Revise the program to answer ${verdict ? 'the art director' : 'that'}. Change it as deeply as it needs, and keep what is strong. If the objection is to the idea and not to the drawing, replace the idea: start from another particular thing in the book, and give its source, a new word and the new idea. If not, give the source, the word and the idea as they are. Return the whole program.`,
+        : `Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. If the objection is to the idea and not to the drawing, replace the idea: start from another particular thing in the book, and give its source, a new word and the new idea. If not, give the source, the word and the idea as they are. Return the whole program.`,
     ].filter(Boolean).join('\n\n'),
   };
 }
@@ -791,6 +870,7 @@ async function think(job) {
   if (cur.stage === 'write') {
     const reply = await ask(job, {
       schema: Directions,
+      thinking: set.thinking,
       prompt: [
         BRIEF,
         MEDIUM,
@@ -816,6 +896,7 @@ async function think(job) {
     for (const p of cur.pieces) if (p.failed) lose(cur, `${labelOf(p.id)} did not draw: ${p.failed}`);
     const reply = await ask(job, {
       schema: Verdict,
+      thinking: LEAST,
       images: shown.map(picture),
       prompt: [
         DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
@@ -868,6 +949,7 @@ async function think(job) {
     else {
       const reply = await ask(job, {
         schema: Verdict,
+        thinking: LEAST,
         images: [picture(best), picture(rival)],
         prompt: [
           DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
@@ -910,8 +992,9 @@ function noteOf(cur) {
   if (cur.stage === 'back') return 'Finishing.';
   const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
   const lost = cur.lost?.length ? ` ${cur.lost.join(' ')}` : '';
-  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}${lost}`;
-  return by || lost ? `Ready. See the preview.${by}${lost}` : undefined;
+  const cost = `${wayLine(cur)}${usedLine(cur.spent)}`;
+  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}${lost}${cost}`;
+  return by || lost || cost ? `Ready. See the preview.${by}${lost}${cost}` : undefined;
 }
 
 // Generate, one stage a request. state.current is the work in hand, and
@@ -1032,6 +1115,7 @@ export async function prepare({ config, state, ctx, resume, request }) {
       ...(head ? { head: `${cur.run}.${head.id}` } : {}),
       past: cur.past ?? [],
       ...(cur.lost?.length ? { lost: cur.lost } : {}),
+      ...(usedLine(cur.spent) ? { spent: cur.spent } : {}),
     };
   }
   return {
@@ -1121,15 +1205,14 @@ async function refine({ config, state, ctx, request }) {
   const set = { ...settings(config), title: cur.title, author: cur.author };
 
   if (!j.added && !j.program && Date.now() - started < CALL_BY_MS) {
-    // The art director's doubts stand in for a note on the piece it judged.
-    const verdict = !head && !j.note && on.art.ref === `${cur.run}.${cur.best}` && cur.verdict && !cur.verdict.good && cur.verdict.weak ? cur.verdict : undefined;
+    // Of the piece the art director kept, what it would change is known too.
+    const change = on.art.ref === `${cur.run}.${cur.best}` && cur.verdict?.weak === piece.review ? cur.verdict.change : '';
     try {
       const reply = await ask({ ctx, set, cur: j }, head
         ? headRequest(set, piece, { old, foreign, note: j.note, repair: j.repair })
-        : artRequest(set, piece, { verdict, note: j.note, repair: j.repair }));
+        : refineRequest(set, piece, { note: j.note, change, repair: j.repair }));
       j.program = programOf(reply);
       j.runs = head && reply?.runs === true;
-      if (!head) j.carried = carried(reply, piece);
       if (!j.program) throw new Error('The model wrote no program. Try again.');
     } catch (err) {
       if (!/timed out/.test(err.message) || j.thinking === 'low') throw err;
@@ -1151,7 +1234,7 @@ async function refine({ config, state, ctx, request }) {
       const list = head ? on.art.run.heads : on.art.run.pieces;
       const letter = head ? 'h' : 'u';
       const id = `${letter}${1 + Math.max(0, ...list.filter(v => v.id[0] === letter).map(v => Number(v.id.slice(1)) || 0))}`;
-      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, ...(j.carried ?? carried(null, piece)), program: j.program, bits: made.bits });
+      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, ...carried(null, piece), program: j.program, bits: made.bits });
       const ref = `${on.art.run.run}.${id}`;
       if (head) cur.head = ref;
       else cur.shown = ref;
@@ -1166,7 +1249,7 @@ async function refine({ config, state, ctx, request }) {
   let note = j.slow ? 'Gemini was slow. Trying again with less thinking.' : j.repair && !j.program ? `The ${what} did not draw. Mending it.` : 'Drawing.';
   if (j.added && Date.now() - started <= DRAW_BY_MS) {
     data = await dataOf(cur, ctx.log);
-    note = `${j.added}${j.out?.length ? ` Made by ${j.by || 'the default model'}: ${j.out.join(' and ')} did not answer.` : ''}`;
+    note = `${j.added}${j.out?.length ? ` Made by ${j.by || 'the default model'}: ${j.out.join(' and ')} did not answer.` : ''}${wayLine(j)}${usedLine(j.spent)}`;
     delete cur.job;
   }
   return { state: { ...state, current: cur }, ...(data ? { data } : {}), more: Boolean(cur.job), note };
@@ -1231,7 +1314,8 @@ export function choices({ state }) {
   // The last objection is the kept piece's remark. It is a note of its own
   // only for a piece from before each artwork kept what was said of it.
   const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak && !byId(cur, cur.best)?.review ? `The art director's doubts: ${cur.verdict.weak}` : '';
-  const note = [doubts, ...(cur.lost ?? [])].filter(Boolean).join(' ');
+  const cost = done && usedLine(cur.spent) ? `Generate ${cur.run ?? 1}:${usedLine(cur.spent)}` : '';
+  const note = [doubts, ...(cur.lost ?? []), cost].filter(Boolean).join(' ');
   return { items, ...(refine.length ? { refine } : {}), ...(note ? { note } : {}) };
 }
 

@@ -189,6 +189,7 @@ Generate to start again.
 | author | `author` | The author of the book |
 | direction | `direction` | What you want of the piece, in your words |
 | gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-4-hydrogen, gemini-3.6-flash` |
+| designer thinking | `thinking` | How much the designer thinks before it answers: `low`, `medium` or `high`. The default is `medium`. More thinking costs more |
 
 ### How Generate works
 
@@ -254,22 +255,25 @@ time.
 
 ### Refine
 
-Refine is your own step after a Generate. It changes one part of the
-version that the preview shows.
+Refine is your own step after a Generate. It is a small step on one part
+of the version that the preview shows. It does not make a new piece.
 
 - Refine artwork: the designer changes the program of the artwork. The
-  head stays.
+  idea, the word and the composition stay. The head stays.
 - Refine head: the designer changes the program of the head. The artwork
   stays.
-- Type what to change in the Note field. The designer gets your words.
-- If the Note field is empty, the designer finds the weakest part and
-  changes that. For the picture that the art director kept, the designer
-  answers the art director's last objection.
+- The designer gets what the art director said about the artwork on show.
+- Type what to change in the Note field. The designer gets your words
+  too, and answers them first.
+- If the Note field is empty and the art director said nothing about the
+  version, the designer finds the one weakest thing and changes that.
 - The result is a new version, and the preview shows it. The other
   versions stay.
 - A piece with no head has a Make head key in place of Refine head.
 - If the head on show was made for a different artwork, Refine head makes
   it for the artwork on show.
+
+For a different idea, select Generate. Refine does not replace the idea.
 
 One Refine is one call to Gemini. If the new program does not run, the
 designer gets the fault and tries one more time. That is a second call.
@@ -360,15 +364,33 @@ line then names the model that made the piece.
   Generate uses five to ten of them, and a Refine uses one or two. Google
   AI Studio shows the limits of your key.
 - On a paid tier, `gemini-4-hydrogen` costs 1.50 US dollars for a million
-  input tokens and 7.50 for a million output tokens. One Generate costs
-  approximately 15 to 45 US cents. Most of the cost is for thinking.
+  input tokens and 7.50 for a million output tokens.
 - An account that already has the Bookmark slip keeps its own setting. To
   use a different model, put its name first in the setting and select
   Save.
 
-If a call takes more than 45 seconds, the plugin does the same step again
-and asks Gemini to think less. If the model refuses that request, the
-plugin asks one more time without it.
+Gemini thinks before it answers, and Google bills the thinking as output.
+Thinking is the largest part of the cost. So the plugin tells Gemini how
+much to think in each call:
+
+- The designer thinks at the level of the "designer thinking" setting.
+- The art director and the designer of the head think at `low`.
+- After a call that takes more than 45 seconds, each call in the same
+  Generate or Refine thinks at `low`.
+
+If a model refuses the level, the plugin sends it in capital letters,
+and then not at all. In the last case the status line tells you that
+Gemini did not take the level.
+
+After each Generate and each Refine, the status line gives the number of
+calls and the tokens that Google billed: input, output and thinking. The
+Versions plate keeps the count of the last Generate. To get the cost,
+multiply the tokens by the prices of your model. Output and thinking have
+the output price.
+
+If a call takes more than 45 seconds, the plugin stops it and does the
+same step again. Google can bill the call that was stopped. The status
+line counts such calls.
 
 ### Examples
 
