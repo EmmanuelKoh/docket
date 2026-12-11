@@ -195,12 +195,20 @@ title of the book and the pictures.
    direction is a program.
 2. The plugin runs the programs and draws the three pictures.
 3. The art director chooses one picture and says what is weak in it.
-4. The designer changes the program to answer the art director.
+4. The designer changes the program to answer the art director. This step
+   always occurs, also when the art director is satisfied with the first
+   picture.
 5. The art director compares the two pictures and chooses one.
 6. If the art director is not satisfied, steps 4 and 5 occur one more time.
 
+If a revision does not run, prints worse or changes nothing, the designer
+gets the fault and tries one more time.
+
 The preview shows the result of each step, and the status line names the
-step. A Generate makes three to six calls to Gemini.
+step. A Generate makes four to six calls to Gemini, and eight at most.
+
+When the plugin cannot draw a direction or use a revision, the status
+line and the Versions plate tell you the cause.
 
 The art director does not read the notes of the designer. Thus a piece
 cannot pass because of its explanation. If the art director is not
