@@ -76,8 +76,8 @@
 //                with the strongest Gemini. A model the key cannot use (no
 //                such model, no access, no quota left) is passed over for
 //                the next, and the account's default model comes last. A
-//                free key has no quota for the Pro model and a small daily
-//                one for Flash, so a Generate is at most ten calls.
+//                free key can use both models of the default list, with
+//                a small daily quota, so a Generate is at most ten calls.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
@@ -95,7 +95,7 @@ export const meta = {
 
 export const defaults = {
   enabled: true,
-  config: { title: '', author: '', direction: '', geminiModel: 'gemini-3.1-pro-preview, gemini-3.6-flash' },
+  config: { title: '', author: '', direction: '', geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash' },
 };
 
 export const configLabels = { geminiModel: 'gemini models' };
@@ -524,14 +524,34 @@ const stored = v => (isHead(v)
 // no access to or no quota left for) is out for the rest of this Generate,
 // and the account's default model answers when all are out. cur.by is the
 // model that answered ('' for the default).
+//
+// After a slow call the request carries a thinking level (cur.thinking).
+// A model that answers that with a 400 does not take the level the way it
+// is sent: it is asked again without one, and is sent none after that
+// (cur.plain), so a newer model cannot fail on the second try alone.
 async function ask(job, req) {
   const { ctx, set, cur } = job;
-  const full = { ...req, temperature: TEMPERATURE, ...(cur.thinking ? { thinking: cur.thinking } : {}) };
+  const send = model => ctx.llm.generateObject({
+    ...req,
+    temperature: TEMPERATURE,
+    ...(cur.thinking && !cur.plain ? { thinking: cur.thinking } : {}),
+    ...(model ? { model } : {}),
+  });
+  const call = async (model) => {
+    try {
+      return await send(model);
+    } catch (err) {
+      if (!cur.thinking || cur.plain || !/^Gemini 400\b/.test(err.message)) throw err;
+      ctx.log(`! the thinking level was refused (${err.message.slice(0, 80)}); asking without it`);
+      cur.plain = true;
+      return send(model);
+    }
+  };
   cur.out ??= [];
   for (const model of set.models) {
     if (cur.out.includes(model)) continue;
     try {
-      const reply = await ctx.llm.generateObject({ ...full, model });
+      const reply = await call(model);
       cur.by = model;
       return reply;
     } catch (err) {
@@ -540,7 +560,7 @@ async function ask(job, req) {
       cur.out.push(model);
     }
   }
-  const reply = await ctx.llm.generateObject(full);
+  const reply = await call();
   cur.by = '';
   return reply;
 }

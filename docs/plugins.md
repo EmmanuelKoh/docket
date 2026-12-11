@@ -188,7 +188,7 @@ Generate to start again.
 | title | `title` | The title of the book. Generate fails without it |
 | author | `author` | The author of the book |
 | direction | `direction` | What you want of the piece, in your words |
-| gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-3.1-pro-preview, gemini-3.6-flash` |
+| gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-4-hydrogen, gemini-3.6-flash` |
 
 ### How Generate works
 
@@ -355,15 +355,20 @@ quota), the plugin does not use that model again in the same Generate. If
 Gemini refuses all the models, the plugin uses `GEMINI_MODEL`. The status
 line then names the model that made the piece.
 
-- A key on the free tier cannot use `gemini-3.1-pro-preview`. It can use
-  `gemini-3.6-flash`, with a small number of requests each day. A
+- A key on the free tier can use `gemini-4-hydrogen` and
+  `gemini-3.6-flash`, with a limited number of requests each day. A
   Generate uses five to ten of them, and a Refine uses one or two. Google
   AI Studio shows the limits of your key.
-- A key on a paid tier uses `gemini-3.1-pro-preview`. One Generate costs
-  approximately 20 to 60 US cents. Most of the cost is for thinking.
+- On a paid tier, `gemini-4-hydrogen` costs 1.50 US dollars for a million
+  input tokens and 7.50 for a million output tokens. One Generate costs
+  approximately 15 to 45 US cents. Most of the cost is for thinking.
+- An account that already has the Bookmark slip keeps its own setting. To
+  use a different model, put its name first in the setting and select
+  Save.
 
 If a call takes more than 45 seconds, the plugin does the same step again
-and asks Gemini to think less.
+and asks Gemini to think less. If the model refuses that request, the
+plugin asks one more time without it.
 
 ### Examples
 

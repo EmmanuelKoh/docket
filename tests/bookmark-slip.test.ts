@@ -1347,6 +1347,58 @@ describe('the bookmark module', () => {
     ]);
   });
 
+  it('asks again without a thinking level when the model refuses the level, and sends none after that', async () => {
+    // slow once, so the next request carries a level
+    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    const slow = await prepare({ config, state: {}, ctx });
+    expect(slow.state.current).toMatchObject({ thinking: 'low' });
+
+    // this model answers a request with a level by a 400
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
+    const answer = generateObject.getMockImplementation();
+    generateObject.mockImplementation(async (req: Req) => {
+      if (req.thinking)
+        throw new Error('Gemini 400: Unknown name "thinkingLevel"');
+      return answer?.(req);
+    });
+    let last = await prepare({
+      config,
+      state: slow.state,
+      ctx,
+      resume: true,
+    });
+    expect(last.note).toBe('Drew 3 directions. Choosing one.');
+    while (last.more) {
+      last = await prepare({ config, state: last.state, ctx, resume: true });
+    }
+    // refused once, asked again plain, and plain from then on: the same
+    // model answered, so no other model was tried
+    expect(calls().map((req) => [req.model, req.thinking])).toEqual([
+      ['gemini-strong', 'low'],
+      ['gemini-strong', undefined],
+      ['gemini-strong', undefined],
+      ['gemini-strong', undefined],
+      ['gemini-strong', undefined],
+      ['gemini-strong', undefined],
+    ]);
+    expect(last.note).toBeUndefined();
+
+    // a 400 on a request with no level is the caller's to see
+    generateObject.mockReset();
+    generateObject.mockRejectedValue(new Error('Gemini 400: bad request'));
+    await expect(prepare({ config, state: {}, ctx })).rejects.toThrow(
+      'Gemini 400',
+    );
+    expect(generateObject).toHaveBeenCalledTimes(1);
+
+    // the slip's own list starts with the model that a free key can use
+    const module = await import('@/plugins/bookmark.js');
+    expect(module.defaults.config.geminiModel).toBe(
+      'gemini-4-hydrogen, gemini-3.6-flash',
+    );
+  });
+
   it('passes over a model the key cannot use, for the rest of the Generate, and says who answered', async () => {
     llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
     const answer = generateObject.getMockImplementation();
