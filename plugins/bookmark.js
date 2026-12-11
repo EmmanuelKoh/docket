@@ -227,7 +227,8 @@ function drawStrands(c, d, verso, cx, y0, h, hw) {
 function drawConverge(c, d, verso, cx, y0, h, hw) {
   const n = Math.round(lerp(8, 14, d.count));
   const power = lerp(0.7, 2, d.turn) * (verso ? 0.55 : 1);
-  const opening = lerp(0.04, 0.12, d.sway);
+  // the opening is at least as tall as the mark that stands in it
+  const opening = Math.max(lerp(0.04, 0.12, d.sway), d.mark === 'cross' ? 0.105 : d.mark === 'dot' ? 0.03 : 0);
   const unit = hw / n;
   const draw = t => Math.abs(Math.cos(Math.PI * t)) ** power;
   for (let i = 1; i <= n; i++) {
@@ -260,8 +261,10 @@ function drawConverge(c, d, verso, cx, y0, h, hw) {
 function drawRings(c, d, verso, cx, y0, h, hw) {
   const n = Math.round(lerp(12, 24, d.count));
   const gapAt = d.turn * 2 * Math.PI + (verso ? -0.44 : 0);
-  const uneven = lerp(0, 2, d.sway);
-  const lobes = 3 + Math.round(d.taper * 4);
+  // More rings sit closer together, so they take less unevenness before
+  // one ring's bulge runs into the next ring.
+  const uneven = lerp(0, 1.3, d.sway) * (15 / n);
+  const lobes = 3 + Math.round(d.taper * 3);
   const cy = y0 + h / 2;
   for (let i = 1; i <= n; i++) {
     const points = [];
