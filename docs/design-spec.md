@@ -522,8 +522,14 @@ Slip page: one machine body. Nothing sits loose on the mat.
   under the front plate, engraved VERSIONS with no number. The versions
   lie in a row that wraps: each is a small piece of paper (the kit's
   Thumb, 132px wide, the 248-dot field at half a pixel to the dot) with
-  its engraved name under it ("Direction 2", "Revision 1") and a note
-  line for its state ("Chosen", "Kept", "Runs on", "Shown"). A version is its own
+  its engraved name under it ("Direction 2", "Revision 1"), its caption
+  when it has one (the word printed with the piece, in 14px capitals as
+  given) and a note line for its state ("Chosen", "Kept", "Runs on",
+  "Shown"). Under the pictures of a set, the remarks on its versions are
+  listed: the version's name engraved soft at the left, in a column as
+  wide as a picture, and its sentences beside it as notes, one under the
+  other ("From the book: ...", "Art director: ..."). Below 640px the
+  sentences are under the name. A version is its own
   key: pressing it puts that version in the receipt above, and the one
   shown is the pressed one. Nothing on this plate is red but a failure on
   its status line, and nothing on it prints. A note under the row gives

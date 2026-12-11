@@ -458,9 +458,11 @@ exports:
     changed, which may be empty.
   - Optionally, with `prepare`, the versions of what it prepared:
     `choices({ state })` returns `{ items, refine?, note? }`, each item
-    `{ id, label, status, image, shown, group?, height? }` with `image` a
-    data: URL, `group` the name of its set when there are several and
-    `height` the picture's rows of dots when it is not 640. `refine` lists
+    `{ id, label, status, image, shown, group?, height?, caption?, remarks? }`
+    with `image` a data: URL, `group` the name of its set when there are
+    several, `height` the picture's rows of dots when it is not 640,
+    `caption` a word or two shown under the name and `remarks` a list of
+    sentences about the version. `refine` lists
     the parts the module can refine now, each `{ id, label }` with the
     legend of its key (`slips.get` answers all of it as `choices`), and
     `choose({ config, state, ctx, choice })` returns `{ state, data }` for

@@ -119,10 +119,14 @@ A piece of graphic art that belongs to this book. Not decoration, and not an
 illustration of the title. An object a reader would keep after the book is
 finished.`;
 
-const READING = `READING THE BOOK
+// The rule of the source is the artwork's alone. Without it the designer
+// was free to tie a piece to its book in any way at all, and a weaker
+// model answered with pictures that could serve any book: the pieces that
+// were kept all began from one thing in the text.
+const reading = rule => `READING THE BOOK
 - Work from the book's substance: what it argues or what happens to its people,
   how it is built, its tensions, its temper, its time and place.
-- Look past the first association of the title and the subject. The whale for
+${rule}- Look past the first association of the title and the subject. The whale for
   Moby-Dick is a default, and a default is not a decision. The tie to the book
   may be abstract, literal, symbolic, structural or mathematical. It may be
   plain at once or found slowly. Do not force one.
@@ -132,6 +136,11 @@ const READING = `READING THE BOOK
 - Give away nothing about how the book ends.
 - If you do not know the book, work from its title and author and do not
   pretend.`;
+const READING = reading('');
+const READING_ART = reading(`- Start each direction from one particular thing in this book: a scene, an
+  object, a place, an act, a number, a sentence. Name it as the source. A
+  picture that could be moved to another book without loss has no source.
+`);
 
 const JUDGMENT = `JUDGMENT
 - Find an idea worth making before anything is drawn. Consider directions that
@@ -191,7 +200,7 @@ turned top to foot.`;
 
 export const BRIEF = [
   'You make the artwork for a bookmark, for one book.',
-  OBJECT, ASKED, READING, JUDGMENT, MATERIAL,
+  OBJECT, ASKED, READING_ART, JUDGMENT, MATERIAL,
 ].join('\n\n');
 
 // The head's brief. A trial of an earlier wording, which said only how a
@@ -281,7 +290,8 @@ export const HEAD_BRIEF = [
 
 const DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
 judge finished pictures. You have not seen the designer's notes and you do not
-want them: a piece must stand without its explanation.
+want them: a piece must stand without its explanation. You are told the one
+word that is printed with each piece, because the reader has it too.
 
 Look at each picture as the object it will be, 31 mm wide in a reader's hand.
 Ask whether it belongs to this book, whether its composition was decided or
@@ -294,17 +304,26 @@ Do not praise. Say what is weak.`;
 const PROGRAM = 'The whole program: JavaScript statements, with no fences around them.';
 const Directions = z.object({
   directions: z.array(z.object({
-    word: z.string().describe('One plain English noun, in capitals, for what the piece is about. It is printed above the artwork.'),
+    source: z.string().describe('The one particular thing in this book that the piece starts from: a scene, an object, a place, an act, a number or a sentence. One plain sentence. If you do not know the book, say so here.'),
+    word: z.string().describe('One plain English noun, in capitals, for what the piece is about. It is printed on the back of the bookmark.'),
     idea: z.string().describe('What is drawn and how it sits in the field, in one plain sentence. No praise, and nothing about what it means.'),
     program: z.string().describe(PROGRAM),
   })).describe('Three directions that differ in kind.'),
 });
-const Program = z.object({ program: z.string().describe(PROGRAM) });
+// A revision of a piece. It carries the piece's source, word and idea, or
+// new ones when the designer replaces the idea.
+const Revision = z.object({
+  source: z.string().describe('The particular thing in the book that the piece starts from. As it was, unless you replace the idea.'),
+  word: z.string().describe('The word for the piece, in capitals. As it was, unless you replace the idea.'),
+  idea: z.string().describe('What is drawn and how it sits in the field, in one plain sentence. As it was, unless you replace the idea.'),
+  program: z.string().describe(PROGRAM),
+});
 const HeadProgram = z.object({
   runs: z.boolean().describe("True when the head is the piece running on: the program is the piece's own, in the piece's frame. False when the head is a picture of its own, drawn on its strip."),
   program: z.string().describe(PROGRAM),
 });
 const Verdict = z.object({
+  reviews: z.array(z.string()).describe('One plain sentence on each picture, in the order given: what is weak in it. No praise.'),
   choice: z.number().describe('The number of the picture you choose.'),
   good: z.boolean().describe('True only if you would print it as it is and a reader would keep it. A first proposal is seldom that good.'),
   weak: z.string().describe('What is weak in the one you chose, plainly, in one or two sentences.'),
@@ -498,7 +517,7 @@ const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
 const stored = v => (isHead(v)
   ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}) }
-  : { id: v.id, word: v.word, idea: v.idea, program: v.program, bits: v.bits });
+  : { id: v.id, word: v.word, idea: v.idea, ...(v.source ? { source: v.source } : {}), program: v.program, bits: v.bits, ...(v.review ? { review: v.review } : {}) });
 
 // One LLM call, by the first of the slip's models the provider lets this
 // key use. A model it refuses (an id it does not know, or one the key has
@@ -527,6 +546,27 @@ async function ask(job, req) {
 }
 
 const byId = (cur, id) => cur.pieces.find(p => p.id === id);
+// The source, the word and the idea that a revision of `piece` carries:
+// the piece's own, or what the designer gave in their place.
+const carried = (reply, piece) => {
+  const source = text(reply?.source, 300) || piece.source;
+  return {
+    word: text(reply?.word, 60) ? wordOf(reply.word) : piece.word,
+    idea: text(reply?.idea, 400) || piece.idea,
+    ...(source ? { source } : {}),
+  };
+};
+const fromBook = piece => (piece.source ? `It starts from this in the book: ${piece.source}` : '');
+// What the art director said of each picture it was shown, kept with the
+// piece: `review` is its latest remark on that artwork. Of the one it
+// chose, that is what it called weak.
+function reviewed(pieces, reply, chosen, weak) {
+  const said = Array.isArray(reply?.reviews) ? reply.reviews : [];
+  pieces.forEach((p, n) => {
+    const remark = p === chosen ? weak || text(said[n], 300) : text(said[n], 300);
+    if (remark) p.review = remark;
+  });
+}
 const NAMES = { d: 'Direction', r: 'Revision', u: 'Refinement', h: 'Head' };
 const labelOf = id => `${NAMES[id[0]] ?? 'Version'} ${id.slice(1)}`;
 // Something that was asked for and is not among the versions, in a sentence
@@ -683,7 +723,7 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
       HEAD_BRIEF,
       HEAD_MEDIUM,
       bookLine(set),
-      `The piece is ${piece.word} (${piece.idea}). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${piece.program}`,
+      `The piece is ${piece.word} (${piece.idea}).${piece.source ? ` ${fromBook(piece)}` : ''} The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${piece.program}`,
       `On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip, between the same left and right edges. The title and the author are printed in the room between them. In the piece's frame the head is the ${HEAD_H} rows from y = ${-place.front} on the front, and from y = ${-place.back} on the back.`,
       old ? `The second picture is the head as it is now, at four pixels to a dot. It is ${kindOf(old)}.${foreign ? ' It was made for another version of the artwork.' : ''} This program draws it:\n\n${old.program}` : '',
       old ? cannotPrint(old) : '',
@@ -703,21 +743,22 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
 // director's `verdict`, or the owner's `note`, or its own second look.
 function artRequest(set, piece, { verdict, note, repair } = {}) {
   return {
-    schema: Program,
+    schema: Revision,
     images: [picture(piece)],
     prompt: [
       BRIEF,
       MEDIUM,
       bookLine(set),
       `This is your program for the piece ${piece.word} (${piece.idea}):\n\n${piece.program}`,
+      fromBook(piece),
       'The picture is what it draws: the front, at two pixels to a dot.',
       cannotPrint(piece),
       verdict
         ? `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${verdict.weak}\nWhat to change: ${verdict.change}`
         : asked(note, 'piece'),
       repair
-        ? `You answered with the revision below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or revise the piece another way. Return the whole program.`
-        : `Revise the program to answer ${verdict ? 'the art director' : 'that'}. Change it as deeply as it needs, and keep what is strong. Return the whole program.`,
+        ? `You answered with the revision below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it, or revise the piece another way. Return the whole program, with the source, the word and the idea that go with it.`
+        : `Revise the program to answer ${verdict ? 'the art director' : 'that'}. Change it as deeply as it needs, and keep what is strong. If the objection is to the idea and not to the drawing, replace the idea: start from another particular thing in the book, and give its source, a new word and the new idea. If not, give the source, the word and the idea as they are. Return the whole program.`,
     ].filter(Boolean).join('\n\n'),
   };
 }
@@ -739,7 +780,7 @@ async function think(job) {
       ].filter(Boolean).join('\n\n'),
     });
     cur.pieces = (Array.isArray(reply?.directions) ? reply.directions : [])
-      .map(d => ({ word: wordOf(d?.word), idea: text(d?.idea, 400), program: programOf(d) }))
+      .map(d => ({ word: wordOf(d?.word), idea: text(d?.idea, 400), ...(text(d?.source, 300) ? { source: text(d.source, 300) } : {}), program: programOf(d) }))
       .filter(d => d.program)
       .slice(0, 3)
       .map((d, n) => ({ id: `d${n + 1}`, ...d }));
@@ -759,14 +800,16 @@ async function think(job) {
       prompt: [
         DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
         `${shown.length === 1 ? 'One picture follows: proposal 1' : `${shown.length} pictures follow, in order: proposals 1 to ${shown.length}`} for this book's artwork. Each shows the field at two pixels to a dot.`,
+        `The word printed with ${shown.length === 1 ? 'it' : 'each, in order'}: ${shown.map(p => p.word).join(', ')}. The word is on the back of the bookmark.`,
         shown.map((p, n) => (cannotPrint(p) ? `Proposal ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
-        'Choose the strongest.',
+        'Say in a sentence what is weak in each. Then choose the strongest.',
       ].filter(Boolean).join('\n\n'),
     });
     const best = shown[Math.min(shown.length, Math.max(1, Math.round(Number(reply.choice) || 1))) - 1];
     cur.best = best.id;
     cur.picked = best.id;
     cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    reviewed(shown, reply, best, cur.verdict.weak);
     cur.stage = 'revise'; // also when it was called good: nothing prints unrevised
     return;
   }
@@ -775,7 +818,7 @@ async function think(job) {
     const best = byId(cur, cur.best);
     const reply = await ask(job, artRequest(set, best, { verdict: cur.verdict, repair: cur.repair }));
     cur.rival = `r${cur.rounds + 1}`;
-    cur.pieces.push({ id: cur.rival, word: best.word, idea: best.idea, program: programOf(reply) });
+    cur.pieces.push({ id: cur.rival, ...carried(reply, best), program: programOf(reply) });
     cur.stage = 'judge';
     return;
   }
@@ -809,12 +852,14 @@ async function think(job) {
         prompt: [
           DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
           `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+          `The word printed with picture 1 is ${best.word}. ${rival.word === best.word ? 'Picture 2 keeps it.' : `The designer replaced the idea: the word with picture 2 is ${rival.word}.`}`,
           [best, rival].map((p, n) => (cannotPrint(p) ? `Picture ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
-          'Choose the one to print.',
+          'Say in a sentence what is weak in each. Then choose the one to print.',
         ].filter(Boolean).join('\n\n'),
       });
       kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
       cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+      reviewed([best, rival], reply, kept, cur.verdict.weak);
     }
     // Only now is the round over: a call that failed leaves it to be tried again.
     cur.rounds += 1;
@@ -1064,6 +1109,7 @@ async function refine({ config, state, ctx, request }) {
         : artRequest(set, piece, { verdict, note: j.note, repair: j.repair }));
       j.program = programOf(reply);
       j.runs = head && reply?.runs === true;
+      if (!head) j.carried = carried(reply, piece);
       if (!j.program) throw new Error('The model wrote no program. Try again.');
     } catch (err) {
       if (!/timed out/.test(err.message) || j.thinking === 'low') throw err;
@@ -1085,7 +1131,7 @@ async function refine({ config, state, ctx, request }) {
       const list = head ? on.art.run.heads : on.art.run.pieces;
       const letter = head ? 'h' : 'u';
       const id = `${letter}${1 + Math.max(0, ...list.filter(v => v.id[0] === letter).map(v => Number(v.id.slice(1)) || 0))}`;
-      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, word: piece.word, idea: piece.idea, program: j.program, bits: made.bits });
+      list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, ...(j.carried ?? carried(null, piece)), program: j.program, bits: made.bits });
       const ref = `${on.art.run.run}.${id}`;
       if (head) cur.head = ref;
       else cur.shown = ref;
@@ -1119,10 +1165,14 @@ const bare = () => {
 // chose first, the one it kept, and the one on show; then the heads, as
 // a set of their own. When earlier runs are kept too, each set names its
 // run. Where there are heads, the first of them is "No head": the owner
-// can always print the plain rule in place of a head. `refine` lists what the owner may ask to have refined now, each
-// with the legend of its key. `note` is the art director's last objection
-// when it was not satisfied, and what could not be drawn or made in the
-// latest run.
+// can always print the plain rule in place of a head. Each artwork has
+// its word as `caption`, and as `remarks` what in the book it starts
+// from and what the art director said of it: the owner sees the tie to
+// the book, or that there is none, and why a piece was chosen, kept or
+// passed over. A refinement was shown to no one and has no remark of the
+// art director's; a head has none at all. `refine` lists what the owner may ask to have refined now, each
+// with the legend of its key. `note` is what could not be drawn or made in
+// the latest run.
 export function choices({ state }) {
   const cur = state?.current;
   if (!Array.isArray(cur?.pieces) || !cur.pieces.every(p => p.id)) return { items: [] };
@@ -1134,7 +1184,9 @@ export function choices({ state }) {
     ...r.pieces.filter(drawn).map(p => ({
       id: `${r.run}.${p.id}`,
       label: labelOf(p.id),
+      caption: p.word,
       status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
+      ...(p.source || p.review ? { remarks: [p.source ? `From the book: ${p.source}` : '', p.review ? `Art director: ${p.review}` : ''].filter(Boolean) } : {}),
       image: toPng(dotsOf(p)),
       shown: `${r.run}.${p.id}` === on.art?.ref,
       ...(several ? { group: `Generate ${r.run}` } : {}),
@@ -1156,7 +1208,9 @@ export function choices({ state }) {
   const refine = done && on.art
     ? [{ id: 'art', label: 'Refine artwork' }, { id: 'head', label: on.head ? 'Refine head' : 'Make head' }]
     : [];
-  const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak ? `The art director's doubts: ${cur.verdict.weak}` : '';
+  // The last objection is the kept piece's remark. It is a note of its own
+  // only for a piece from before each artwork kept what was said of it.
+  const doubts = done && cur.verdict && !cur.verdict.good && cur.verdict.weak && !byId(cur, cur.best)?.review ? `The art director's doubts: ${cur.verdict.weak}` : '';
   const note = [doubts, ...(cur.lost ?? [])].filter(Boolean).join(' ');
   return { items, ...(refine.length ? { refine } : {}), ...(note ? { note } : {}) };
 }
