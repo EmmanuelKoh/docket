@@ -189,7 +189,7 @@ Generate to start again.
 | author | `author` | The author of the book |
 | direction | `direction` | What you want of the piece, in your words |
 | gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-4-hydrogen, gemini-3.6-flash` |
-| designer thinking | `thinking` | How much the designer thinks before it answers: `low`, `medium` or `high`. The default is `medium`. More thinking costs more. With `default`, the plugin does not tell Gemini how much to think |
+| designer thinking | `thinking` | How much the designer thinks before it answers. Select `low`, `medium`, `high` or `default` from the list. The default is `medium`. More thinking costs more. With `default`, the plugin does not tell Gemini how much to think |
 
 ### How Generate works
 
@@ -478,6 +478,8 @@ export const meta = { title: 'My plugin', description: '...', category: 'daily' 
 export const defaults = { enabled: false, schedule: { every: 60 }, config: {} };
 export const templates = ['My Template'];      // seeded from reference/*-templates.json
 export const configLabels = { someKey: 'label' };
+// Optional: a key that takes one of a fixed set of values. The slip page shows a list.
+export const configOptions = { someKey: ['one', 'two'] };
 
 // Scheduled: one unit of work per due tick. With no schedule: one print on request.
 // Optional with a run on request: export async function prepare({ config, state, ctx, resume, request })

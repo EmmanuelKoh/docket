@@ -106,6 +106,8 @@ export const defaults = {
 };
 
 export const configLabels = { geminiModel: 'gemini models', thinking: 'designer thinking' };
+// A setting with a fixed set of values: the slip's page offers them as a list.
+export const configOptions = { thinking: ['low', 'medium', 'high', 'default'] };
 
 // Not plain "Bookmark": an owner may already have a template of that name,
 // and a slip prints with whatever stored template carries its name.

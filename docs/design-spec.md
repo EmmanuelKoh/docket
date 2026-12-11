@@ -566,7 +566,8 @@ Slip page: one machine body. Nothing sits loose on the mat.
   for a watcher. A slip that prints when a message arrives has no
   schedule fields. 02 Settings: one labelled field per config key, from
   the config's shape; lists are one item per line; numbers and booleans
-  are checked against the plugin's defaults. One Save key closes the
+  are checked against the plugin's defaults. A key for which the plugin
+  fixes the values is the kit's Field as a select, with those values. One Save key closes the
   last of these plates. Save also works out the next run. Invalid input
   saves nothing and prints a red line beside the key that names the
   field by its label. The switch acts at once. 03 Templates: each

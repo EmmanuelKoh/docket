@@ -7,7 +7,7 @@
 //   and the time zone of that time, or how often it checks. A slip that
 //   prints when a message arrives has no schedule fields.
 // - 02 Settings: one labelled field per config key. Lists edit one item
-//   per line.
+//   per line. A key with a fixed set of values is a list to choose from.
 // The switch acts at once (SlipSwitch). The fields save together with
 // the Save key that closes the last plate (POST /api/slips/config), which
 // also works out the next run. Invalid input saves nothing and prints a
@@ -225,6 +225,25 @@ export function SlipSystemPanel({ slip }: { slip: Slip }) {
                   onChange={(e) => set(`cfg_${f.key}`, e.target.value)}
                   spellCheck={false}
                 />
+              ) : f.options ? (
+                <Field
+                  key={f.key}
+                  as="select"
+                  label={sentence(f.label)}
+                  value={values[`cfg_${f.key}`]}
+                  onChange={(e) => set(`cfg_${f.key}`, e.target.value)}
+                >
+                  {/* a stored value from before the choices were fixed
+                      stays on the list until another is chosen */}
+                  {(f.options.includes(values[`cfg_${f.key}`])
+                    ? f.options
+                    : [values[`cfg_${f.key}`], ...f.options]
+                  ).map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </Field>
               ) : (
                 <Field
                   key={f.key}

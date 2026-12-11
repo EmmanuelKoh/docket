@@ -23,6 +23,7 @@ import {
   vi,
 } from 'vitest';
 import { z } from 'zod';
+import { configFields } from '@/app/_lib/slip-data';
 import { toGeminiSchema } from '@/lib/llm/gemini.js';
 import { userCaller } from '@/lib/ops/caller.js';
 import { jobsList } from '@/lib/ops/jobs.js';
@@ -2941,6 +2942,53 @@ describe('slips.prepare and slips.run', () => {
     expect(await jobsList(a.caller)).toHaveLength(0);
     // a failed prepare leaves the stored sample alone
     expect((await stored(a.caller))?.data).toEqual(reference.data);
+  });
+
+  it("offers the designer's thinking as a list of fixed values, and saves no other value", async () => {
+    const a = await registered();
+    const { module, record } = await slipsGet(a.caller, { id: 'bookmark' });
+    expect(module.configOptions).toEqual({
+      thinking: ['low', 'medium', 'high', 'default'],
+    });
+    expect(record.config.thinking).toBe('medium');
+
+    // the page builds a list for that key and a plain field for the others
+    const fields = configFields(
+      record.config,
+      module.configLabels,
+      module.configOptions,
+    );
+    expect(fields.find((f) => f.key === 'thinking')).toEqual({
+      key: 'thinking',
+      label: 'designer thinking',
+      multiline: false,
+      value: 'medium',
+      options: ['low', 'medium', 'high', 'default'],
+    });
+    expect(fields.find((f) => f.key === 'title')?.options).toBeUndefined();
+
+    const saved = await slipsSaveConfig(a.caller, {
+      id: 'bookmark',
+      config: { thinking: 'default' },
+    });
+    expect(saved.record.config.thinking).toBe('default');
+    await expect(
+      slipsSaveConfig(a.caller, {
+        id: 'bookmark',
+        config: { thinking: 'maximum' },
+      }),
+    ).rejects.toMatchObject({
+      code: 'invalid',
+      message:
+        'thinking must be one of: low, medium, high, default (not saved)',
+    });
+    expect(
+      (await slipsGet(a.caller, { id: 'bookmark' })).record.config.thinking,
+    ).toBe('default');
+    // a module with no fixed values offers none
+    expect(
+      (await slipsGet(a.caller, { id: 'morning-brief' })).module.configOptions,
+    ).toEqual({});
   });
 
   it('refuses a slip that is off, a module without the step, and an unknown id', async () => {

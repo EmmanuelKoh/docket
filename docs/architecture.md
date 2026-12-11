@@ -429,7 +429,9 @@ A plugin is a module listed in `PLUGINS` in `plugins/index.js`. It
 exports:
 
 - `id`, `meta` (card copy), `templates` (names it prints with) and,
-  optionally, `configLabels`. `meta` holds `title`, `description` and
+  optionally, `configLabels` and `configOptions` (for a config key that
+  takes one of a fixed set of values: the list of values; the slip's page
+  shows a list and `slips.saveConfig` refuses any other value). `meta` holds `title`, `description` and
   `category`, and optionally `trigger` and `sources`. `trigger` says what
   makes a slip print when it has no daily time ("Each text"); the
   dashboard shows it where a daily slip shows its next run. `sources`

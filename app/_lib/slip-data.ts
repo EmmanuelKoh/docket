@@ -35,6 +35,8 @@ export type ConfigField = {
   rows?: number;
   value: string;
   wide?: boolean;
+  /** The values the key can take, when its module fixes them: a list to choose from */
+  options?: string[];
 };
 
 export type Slip = {
@@ -105,6 +107,8 @@ type SlipModule = {
   };
   templates: string[];
   configLabels: Record<string, string>;
+  /** Config keys that take one of a fixed set of values */
+  configOptions?: Record<string, string[]>;
   scheduled: boolean;
   onRequest?: boolean;
   prepares?: boolean;
@@ -238,6 +242,7 @@ const humanizeKey = (k: string) =>
 export function configFields(
   config: Record<string, unknown> | undefined,
   labels: Record<string, string> = {},
+  options: Record<string, string[]> = {},
 ): ConfigField[] {
   return Object.entries(config || {}).map(([key, value]) => {
     const label = labels[key] || humanizeKey(key);
@@ -251,6 +256,15 @@ export function configFields(
       };
     }
     const str = value == null ? '' : String(value);
+    if (options[key]?.length) {
+      return {
+        key,
+        label,
+        multiline: false,
+        value: str,
+        options: options[key],
+      };
+    }
     return { key, label, multiline: false, value: str, wide: str.length > 32 };
   });
 }
@@ -312,7 +326,11 @@ export function systemSlip(
             ? 'no messages yet'
             : 'never run',
     lastRunRed: !!record.lastError,
-    fields: configFields(record.config, module.configLabels),
+    fields: configFields(
+      record.config,
+      module.configLabels,
+      module.configOptions,
+    ),
   };
 }
 
