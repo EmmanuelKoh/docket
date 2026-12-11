@@ -22,7 +22,8 @@ the plugins that are due.
   plugin once with the saved settings.
 - A plugin that prints on request can also have a `prepare`. Its slip
   page then has a Generate key before Print. Generate makes what the
-  plugin prints next, and the preview on the slip page shows it.
+  plugin prints next, and the preview on the slip page shows it. A plugin
+  can ask Generate to call it again to improve the result.
 
 ## Morning brief (`morning-brief`)
 
@@ -144,33 +145,70 @@ again. See [android-forwarder/README.md](../android-forwarder/README.md).
 ## Bookmark (`bookmark`)
 
 Prints a bookmark for a book that you name. Gemini chooses one word for
-the book and a line drawing that fits the word.
+the idea of the book and writes a line drawing of that idea.
 
 - The plugin has no schedule. You work it from its slip page, with the
   Generate and Print keys.
 - Generate asks Gemini for a design and shows it in the preview. It
   prints nothing.
+- Generate then shows Gemini the drawing and its measurements. Gemini
+  keeps the design or sends a better one. This occurs two times at most,
+  and the preview shows each result.
+- If the second look gives a new design, Gemini sees it beside the design
+  before it and chooses one of the two. Thus Gemini has seen each design
+  that prints.
 - Each Generate makes a new design. For the same book, it asks Gemini
   for a different design.
 - Print prints what the preview shows. It does not call Gemini.
-- Gemini chooses one of four drawings and four numbers that shape it. The
-  plugin makes the drawing. Gemini writes no drawing code.
 - Generate needs `GEMINI_API_KEY`.
+
+Gemini writes the drawing as formulas. A drawing is one to three families
+of lines. Two formulas give the position of a point as it moves along
+each line. A formula contains only numbers, arithmetic, and the variables
+and functions that `plugins/bookmark-draw.js` lists. The plugin reads a
+formula with its own parser and never runs it as code.
+
+The plugin measures each drawing before Gemini looks at it: the ink on
+the face, the width and height in use, the lines that touch and the lines
+that hide other lines. Gemini gets these measurements as sentences. The
+measurements find a drawing that does not print well. They do not show
+that a drawing is good. Look at the preview before you print.
+
+These drawings come from trials of the instructions that the plugin gives
+the model. In the trials, Claude did the work in place of Gemini. Each
+drawing is the one that the model kept after it saw its drafts. The top
+row is from trials of earlier instructions. The bottom row is from trials
+after the instructions told the model to choose how the lines lie.
+
+![Twelve line drawings, each with a book title and one word: The Old Man and the Sea, ENDURANCE; Dune, PROPHECY; Crime and Punishment, GUILT; and nine more](images/bookmark-examples.png)
+
+The first draft and the kept drawing of four trials:
+
+![Four pairs of line drawings. In each pair, the first draft is at the left and the drawing that the model kept is at the right](images/bookmark-looks.png)
+
+`scripts/bookmark-examples.json` holds each design of the trials.
+`node scripts/build-bookmark-examples.mjs` makes the two pictures.
 
 To print a bookmark:
 
 1. Open the Bookmark slip page.
 2. Type the title of the book. The author and the direction are optional.
 3. Select Generate. Generate also saves the settings.
-4. Look at the preview at the top of the page.
-5. Select Generate again for a different design.
-6. Select Print.
+4. Wait until the status shows Ready. A design can take three minutes.
+5. Look at the preview at the top of the page.
+6. Select Generate again for a different design.
+7. Select Print.
 
 | Setting | Key | What it does |
 |---|---|---|
 | title | `title` | The title of the book. Generate fails without it |
 | author | `author` | The author of the book |
 | direction | `direction` | What the drawing must show, in your words |
+| gemini model | `geminiModel` | The Gemini model that makes the design. The default is `gemini-3.1-pro-preview`. Blank uses `GEMINI_MODEL` |
+
+A design needs a model with good judgement, so this plugin has its own
+model setting. If Gemini refuses the model (an unknown name, no access or
+no quota), the plugin uses `GEMINI_MODEL` and the status says so.
 
 The plugin prints with the Folded Bookmark template. Generate stores the
 design as the sample data of that template.
@@ -203,8 +241,9 @@ export const templates = ['My Template'];      // seeded from reference/*-templa
 export const configLabels = { someKey: 'label' };
 
 // Scheduled: one unit of work per due tick. With no schedule: one print on request.
-// Optional with a run on request: export async function prepare({ config, state, ctx })
-// returns { state, data }, what the next run prints, shown in the slip's preview.
+// Optional with a run on request: export async function prepare({ config, state, ctx, resume })
+// returns { state, data, more?, note? }: what the next run prints, shown in the slip's preview.
+// more: true asks Generate to call again with resume: true, to improve it.
 export async function run({ config, state, ctx }) {
   return { state };
 }

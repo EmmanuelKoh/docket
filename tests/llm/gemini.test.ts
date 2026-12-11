@@ -157,6 +157,30 @@ describe('classifyMessage request', () => {
     expect(init.body).toBe(JSON.stringify(expected));
   });
 
+  it('images follow the prompt as inline parts; without them the body is unchanged', async () => {
+    const calls = stubGemini(() => geminiReply({ ok: true }));
+    const schema = z.object({ ok: z.boolean() });
+    await generateObject({
+      schema,
+      prompt: 'Look at this.',
+      images: [{ mimeType: 'image/png', data: 'AAAA' }],
+    });
+    await generateObject({ schema, prompt: 'Look at this.' });
+    const [withImage, without] = calls.map((c) =>
+      JSON.parse(String(c.init.body)),
+    );
+    expect(withImage.contents).toEqual([
+      {
+        parts: [
+          { text: 'Look at this.' },
+          { inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+        ],
+      },
+    ]);
+    expect(without.contents).toEqual([{ parts: [{ text: 'Look at this.' }] }]);
+    expect(withImage.generationConfig).toEqual(without.generationConfig);
+  });
+
   it('a per-call model overrides GEMINI_MODEL in the URL', async () => {
     const calls = stubGemini(() =>
       geminiReply({ is_task: false, confidence: 0.9, tasks: [] }),

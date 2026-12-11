@@ -445,9 +445,12 @@ exports:
     default schedule prints on request (`runsOnRequest`): `slips.run`
     calls it when its owner presses Print on its Slips page, and the tick
     never does.
-  - Optionally, with a `run` on request, `prepare({ config, state, ctx })`
-    returns `{ state, data }`: what the next run prints, got ready without
-    printing. `slips.prepare` calls it (the Generate key).
+  - Optionally, with a `run` on request,
+    `prepare({ config, state, ctx, resume })` returns
+    `{ state, data, more?, note? }`: what the next run prints, got ready
+    without printing. `slips.prepare` calls it (the Generate key). `more`
+    says that another call with `resume` can improve what it prepared.
+    `note` is a sentence for the owner about this call.
   - `onMessage(envelope, { config, state, ctx })` returns
     `{ state, reply }`. `messages.deliver` calls it (`takesMessages`).
 - Optionally `hooks.credentials`: `[{ key, kind: 'token' }]`, config keys
@@ -461,7 +464,8 @@ exports:
 - `createJob({ template, data, name, source })`: render and queue a job.
 - `getTemplate(name)`: the owner's stored template, or null. It never
   seeds.
-- `llm.generateObject({ schema, prompt })` (see "The LLM seam")
+- `llm.generateObject({ schema, prompt, images?, model?, temperature? })`
+  (see "The LLM seam")
 - `log(msg)`: a prefixed console log.
 
 Generic code never branches on a module id
@@ -496,10 +500,13 @@ one. The slip must be on. The run sets `lastRunAt`, and a failure sets
 `lastError` and answers `unavailable` (502) with the failure's message. A
 scheduled slip's next run does not move.
 
-`slips.prepare` takes `{ id }` and calls the module's `prepare` the same
-way. It stores the returned `data` as the default data of the module's
-first template, so the slip's preview shows it, and prints nothing. A
-`run` that prints the stored data then prints what the preview showed.
+`slips.prepare` takes `{ id, resume? }` and calls the module's `prepare`
+the same way. It stores the returned `data` as the default data of the
+module's first template, so the slip's preview shows it, and prints
+nothing. A `run` that prints the stored data then prints what the preview
+showed. The answer is `{ prepared, more, note? }`. While `more` is true,
+the Generate key calls again with `resume`, six calls at most, so each
+request makes one LLM call and stays inside the function limit.
 
 **Ticks.** `runDue` claims the due plugins in one atomic step with a
 90-second lease, so two ticks never run the same plugin. A run that
@@ -534,14 +541,15 @@ Retry-After.
 
 ## The LLM seam
 
-`generateObject({ schema, prompt, model?, temperature })` in
+`generateObject({ schema, prompt, images?, model?, temperature })` in
 `lib/llm/index.js` takes a Zod schema and returns the parsed reply.
-Temperature defaults to 0. It turns the schema into JSON Schema, hands it
+`images` is a list of `{ mimeType, data }` with base64 data, sent after
+the prompt for the model to look at. Temperature defaults to 0. It turns the schema into JSON Schema, hands it
 to the provider, and parses the reply against the schema. A reply that
 does not match throws.
 
 The provider is `lib/llm/gemini.js`: `generateJson({ jsonSchema, prompt,
-model, temperature })` over Gemini's REST API, with no SDK. It translates
+images, model, temperature })` over Gemini's REST API, with no SDK. It translates
 JSON Schema into Gemini's dialect and aborts after 45 seconds, so a hung
 call fails inside the `/ingest` function limit. The supported schema
 subset is object, array, string, number, integer, boolean, enum,
@@ -762,6 +770,7 @@ plugins/
   morning-brief.js         Daily brief (calendar, weather, focus)
   message-ingest.js        Forwarded messages to task slips
   bookmark.js              A bookmark for a book, designed by the LLM, on request
+  bookmark-draw.js         Its drawing language: formulas, a 1-bit canvas, measurements
 reference/
   *-templates.json         Starter and plugin template sets, seeded per owner
 agent/
@@ -784,6 +793,7 @@ scripts/
   show-plugin.js toggle-plugin.js  Inspect or switch a plugin record
   sync-task-template.mjs   Re-apply reference/task-templates.json to one owner
   build-bookmark-template.mjs  Write reference/bookmark-templates.json from the bookmark module
+  build-bookmark-examples.mjs  Draw docs/images/bookmark-*.png from bookmark-examples.json (trial designs)
   seed-starters.js         One-off: starter templates for accounts that have none
   tape-eval/               Tape transcription passes and corpus scorer (npm run tape:eval)
   test-tape-doc.mjs        Take document checks (npm run tape:doc)

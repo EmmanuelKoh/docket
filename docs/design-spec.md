@@ -510,8 +510,10 @@ Slip page: one machine body. Nothing sits loose on the mat.
   last. A slip that prints on request has a red Print key in its place:
   it runs the slip with its saved settings. A slip that shows its print
   first also has a plain Generate key before Print: it saves the
-  settings, makes the next print and refreshes the receipt above ("Ready.
-  See the preview." on the status line). A template slip's well also
+  settings, makes the next print and refreshes the receipt above. The
+  status line shows "Working.", then "Checking." while the slip improves
+  the print (the receipt refreshes after each step), then "Ready. See the
+  preview." or the slip's own sentence about the result. A template slip's well also
   has Edit (opens it in the Studio) and Delete. The status line prints at the left of the well ("Sent to
   the printer.", or the error in red).
 - Delete has two steps. Delete asks on the status line ("Delete this
