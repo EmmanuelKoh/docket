@@ -4,9 +4,10 @@
 // (inside PrintTestButton, before Print). It saves the settings the page
 // has not saved yet, has the slip prepare what it prints next
 // (POST /api/slips/prepare) and refreshes the page, so the receipt above
-// shows it. While the slip answers that it can improve what it prepared,
-// the key calls again and refreshes after each step. Each press makes a
-// new one. A plain key, not red: it does not print.
+// shows it. While the slip answers that it has more to do, the key calls
+// again, refreshes the receipt and shows the slip's sentence about the
+// step. Each press makes a new one. A plain key, not red: it does not
+// print.
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -15,7 +16,7 @@ import { useSlipStatus } from '@/components/print-test-button';
 import { useSlipDraft } from '@/components/slip-draft';
 
 // A slip that never stops asking for another step stops here.
-const MAX_STEPS = 6;
+const MAX_STEPS = 16;
 
 export function PrepareSlipButton({ id }: { id: string }) {
   const router = useRouter();
@@ -32,24 +33,24 @@ export function PrepareSlipButton({ id }: { id: string }) {
         return;
       }
       let note = '';
-      for (let step = 0; step < MAX_STEPS; step++) {
+      let more = true;
+      for (let step = 0; more && step < MAX_STEPS; step++) {
         const res = await fetch(
           `/api/slips/prepare?id=${encodeURIComponent(id)}${step ? '&resume=1' : ''}`,
           { method: 'POST' },
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          // A later step failed: the first result is still on show.
-          if (step) break;
           report(data.error || 'Not generated. Try again.', true);
           return;
         }
-        if (typeof data.note === 'string') note = data.note;
+        note = typeof data.note === 'string' ? data.note : '';
+        more = Boolean(data.more);
         router.refresh();
-        if (!data.more) break;
-        report('Checking.');
+        if (more) report(note || 'Working.');
       }
-      report(note || 'Ready. See the preview.');
+      if (more) report('Not finished. Select Generate again.', true);
+      else report(note || 'Ready. See the preview.');
     } catch {
       report('No connection. Try again.', true);
     } finally {

@@ -181,6 +181,18 @@ describe('classifyMessage request', () => {
     expect(withImage.generationConfig).toEqual(without.generationConfig);
   });
 
+  it('thinking sets the thinking level, and is left out of the request when not given', async () => {
+    const calls = stubGemini(() => geminiReply({ ok: true }));
+    const schema = z.object({ ok: z.boolean() });
+    await generateObject({ schema, prompt: 'Think.', thinking: 'low' });
+    await generateObject({ schema, prompt: 'Think.' });
+    const [low, plain] = calls.map((c) => JSON.parse(String(c.init.body)));
+    expect(low.generationConfig.thinkingConfig).toEqual({
+      thinkingLevel: 'low',
+    });
+    expect('thinkingConfig' in plain.generationConfig).toBe(false);
+  });
+
   it('a per-call model overrides GEMINI_MODEL in the URL', async () => {
     const calls = stubGemini(() =>
       geminiReply({ is_task: false, confidence: 0.9, tasks: [] }),

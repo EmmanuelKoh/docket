@@ -3,32 +3,38 @@
 // It works on request, in two steps, from its Slips page: no schedule, no
 // messages.
 // - Generate (slips.prepare -> prepare): reads the title, author and
-//   direction from config and has the LLM (through ctx.llm) design a
-//   drawing for that book, then look at it and revise it. The drawn strip
-//   becomes the stored sample of the slip's template, so the slip's
-//   preview shows it. Each press makes a new design; pressing again for
-//   the same book asks for a different one.
+//   direction from config and has the LLM (through ctx.llm) make the
+//   artwork for that book. The strip becomes the stored sample of the
+//   slip's template, so the slip's preview shows it. Each press makes a new
+//   piece; pressing again for the same book asks for other directions.
 // - Print (slips.run -> run): prints the template with that stored sample.
 //   What the preview shows is what prints. No LLM call.
 //
-// The model does not choose from a set of drawings. It writes the drawing:
-// one word for the idea the book turns on, and one to three families of
-// lines, each given by formulas for where a point on a line is
-// (plugins/bookmark-draw.js has the language). Formulas are arithmetic
-// read by our own parser, never run as code.
+// The model makes the artwork by writing a program that draws it dot by
+// dot (plugins/bookmark-kit.js is the kit it draws with). The program runs
+// in a sandbox that can reach nothing (plugins/bookmark-draw.js). The brief
+// below gives the model principles of judgment and the facts of the paper.
+// It sets no style: a brief that asked for restraint in a medium of thin
+// lines got twelve polite drawings that looked alike.
 //
-// A model that writes formulas cannot see what they draw, so Generate
-// shows it. The first request drafts a design and puts it on show. Then
-// the page calls again: the slip draws the design, measures it (ink, how
-// much of the face it uses, lines run together or hidden) and sends the
-// model the picture and the measurements with one question: is this
-// right, and if not, what is the revision. A revision goes on show when it
-// has no more measured problems than the design it replaces. That repeats
-// until the model calls the drawing good, twice at most. If the second
-// look ends in a revision, the model is shown that revision beside the
-// design it replaced and chooses which prints, so nothing prints that it
-// has not looked at. None of this proves a drawing is good; the owner
-// sees it before printing and can generate again.
+// Generate is a designer and an art director, played by the same model in
+// separate calls:
+//   write   the designer makes three directions that differ in kind, each
+//           a finished program
+//   pick    the art director sees only the book's title and the three
+//           pictures, chooses one, and says what is weak in it
+//   revise  the designer answers that with a new program
+//   judge   the art director sees the piece and its revision and chooses;
+//           if it is still not good, revise and judge once more
+// The art director never reads the designer's notes, so a piece cannot
+// pass on its explanation. Nothing prints that the art director has not
+// looked at, and its last verdict goes on the status line: when it has
+// doubts, the owner knows to generate again.
+//
+// The route that runs this has 60 seconds and an LLM call may take 45 of
+// them, so each request does one stage (slips.prepare's `more` has the
+// page call again). Drawing is cheap and is fitted in around the call. A
+// Generate is three to six calls.
 //
 // The strip folds twice: down its length (the right half is blank and ends
 // up inside), then across at the dashed line. The front is printed upside
@@ -38,14 +44,19 @@
 // Config (editable from the Slips page):
 //   title        the book's title
 //   author       its author (optional)
-//   direction    what the drawing should say, in your words (optional)
-//   geminiModel  the model that designs. This job needs judgement, so the
-//                default is the strongest Gemini, not the account's default
-//                model. Blank uses the account's default.
+//   direction    what you want of the piece, in your words (optional)
+//   geminiModel  the models that may design, best first, with commas
+//                between. This job needs judgement, so the list starts
+//                with the strongest Gemini. A model the key cannot use (no
+//                such model, no access, no quota left) is passed over for
+//                the next, and the account's default model comes last. A
+//                free key has no quota for the Pro model and a small daily
+//                one for Flash, so a Generate is at most six calls.
 
 import { z } from 'zod';
 import { escapeHtml } from '../render/escape-html.js';
-import { EXAMPLES, FUNCTION_NAMES, MARKS, render, VARIABLES } from './bookmark-draw.js';
+import { draw, MAX_PROGRAM, measure, pack, toPng, turned, unpack } from './bookmark-draw.js';
+import { GUIDE } from './bookmark-kit.js';
 
 export const id = 'bookmark';
 
@@ -58,175 +69,133 @@ export const meta = {
 
 export const defaults = {
   enabled: true,
-  config: { title: '', author: '', direction: '', geminiModel: 'gemini-3.1-pro-preview' },
+  config: { title: '', author: '', direction: '', geminiModel: 'gemini-3.1-pro-preview, gemini-3.6-flash' },
 };
 
-export const configLabels = { geminiModel: 'gemini model' };
+export const configLabels = { geminiModel: 'gemini models' };
 
 // Not plain "Bookmark": an owner may already have a template of that name,
 // and a slip prints with whatever stored template carries its name.
 export const templates = ['Folded Bookmark'];
 
-// ---- the design the LLM returns ----
+// ---- the brief ----
 
-const Family = z.object({
-  lines: z.number().describe('How many lines in this family, 1 to 60.'),
-  x: z.string().describe('Formula for x: -1 is the left edge of the face, 1 the right edge.'),
-  y: z.string().describe('Formula for y: 0 is the top of the face, 1 the foot.'),
-  heavy: z.string().optional().describe('Formula. A line is drawn heavy when this is above 0. Leave it out for all light lines.'),
-  show: z.string().optional().describe('Formula. A line is drawn only where this is above 0. Leave it out to draw whole lines.'),
-});
-const Mark = z.object({
-  shape: z.enum(MARKS),
-  x: z.number().describe('-1 to 1'),
-  y: z.number().describe('0 to 1'),
-});
-const Design = z.object({
-  idea: z.string().describe('One sentence: what the book turns on, and how the lines show it.'),
-  concept: z.string().describe('One English noun for that idea, in capitals.'),
-  short: z.string().describe('A code for the title: 2 to 5 capital letters.'),
-  families: z.array(Family).describe('One to three families of lines. One is usually right.'),
-  marks: z.array(Mark).optional().describe('At most one or two marks. Usually none.'),
-});
-const Review = z.object({
-  good: z.boolean().describe('True only if you would print this drawing as it is.'),
-  why: z.string().describe('One sentence: what is right, or what you are changing.'),
-  design: Design.describe('The same design if good. The revised design if not.'),
-});
+const OBJECT = `THE OBJECT
+A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
+printer. The top of its front carries the book's title and one word. Below them
+is the field for the artwork: 31 mm wide and 80 mm tall. The back carries the
+word and the artwork again.
+It is held in the hand and seen at reading distance, at its real size. It lives
+in a book for weeks. Then someone keeps it or throws it away.`;
 
-const Choice = z.object({
-  keep: z.enum(['first', 'second']).describe('The picture to print.'),
-  why: z.string().describe('One sentence: why that one.'),
-});
+const ASKED = `WHAT IS ASKED
+A piece of graphic art that belongs to this book. Not decoration, and not an
+illustration of the title. An object a reader would keep after the book is
+finished.`;
 
-const example = e => `${e.about}\n${e.families.map(f => `  lines ${f.lines}\n  x = ${f.x}\n  y = ${f.y}${f.heavy ? `\n  heavy = ${f.heavy}` : ''}${f.show ? `\n  show = ${f.show}` : ''}`).join('\n')}`;
-
-export const BRIEF = `You design the drawing for a bookmark. It is a slip of white thermal paper 36 mm
-wide and 140 mm long, printed in black by a receipt printer. Its front carries
-the book's title, one word, and one line drawing 30 mm wide and 78 mm tall.
-The back carries the word and the drawing again.
-
-GOOD SENSE
-- Find what the book turns on: an idea, a tension, a movement. Not its plot
-  and not its cover.
-- The word names that idea. One plain English noun: INTERDEPENDENCE,
-  RECOLLECTION. Not the title, not the genre.
-- The drawing is the idea as a system of lines. What the lines do to each
-  other is the meaning: paths that depend on each other cross and part,
-  things that settle grow short and calm.
-- Never draw an object, a scene, a letter or a symbol. No picture of anything.
-  If the lines or the white between them start to look like a thing (an eye,
-  a hill, a curtain, a target), change them.
-- A mark is rare. Use one only when the idea has a single centre. Use a cross
-  only for a book about Christian faith.
+const READING = `READING THE BOOK
+- Work from the book's substance: what it argues or what happens to its people,
+  how it is built, its tensions, its temper, its time and place.
+- Look past the first association of the title and the subject. The whale for
+  Moby-Dick is a default, and a default is not a decision. The tie to the book
+  may be abstract, literal, symbolic, structural or mathematical. It may be
+  plain at once or found slowly. Do not force one.
+- An image taken from the text, a thing or a place or a count, can carry the
+  book when it holds what the book turns on. When it only names something in
+  the book, it is an illustration.
 - Give away nothing about how the book ends.
-- If you do not know the book, work from the title and the author's name, and
-  stay modest.
+- If you do not know the book, work from its title and author and do not
+  pretend.`;
 
-GOOD TASTE
-- One idea, one system. One family of lines is usually right. Add a second
-  only when it answers the first. Never unrelated parts.
-- Choose how the lines lie from the idea, before anything else. Lines can run
-  down the face, run across it, go round a centre, spread from a point, wind
-  as a spiral, close into loops, or stop partway. Lines that run from top to
-  foot and sway are the first thing that comes to mind. Use them only when
-  the idea is about things that travel side by side.
-- Order with a slow change. Each line is almost like its neighbour, and the
-  small difference builds across the family. That is where the beauty is.
-- Be plain. The change across the family must be easy to see at arm's length.
-  Evenly spaced lines with a slight wobble say nothing. Lines that move a lot
-  need room: use fewer of them, with wide gaps.
-- Restraint. 8 to 40 lines in all. The white paper is part of the drawing.
-- Use the tall face: the drawing should run most of its height and width.
-  Keep it balanced about the centre line, or give it one clear lean.
-- No randomness for its own sake. Use noise only for unevenness that means
-  something.
-- Lines may cross. Lines that run side by side must stay apart. Where lines
-  draw together, end them with show before they touch.
-- A heavy line every few lines gives rhythm. Most lines stay light. Put the
-  heavy lines where the idea has weight, not at the edges like a frame.
+const JUDGMENT = `JUDGMENT
+- Find an idea worth making before anything is drawn. Consider directions that
+  differ in kind: another idea, another visual language. Not three versions of
+  the first thought.
+- Decide composition, proportion, rhythm, scale, contrast, density, empty space
+  and texture on purpose. Every part needs a reason to be there.
+- Neither sparseness nor richness is a virtue. Choose what the idea needs.
+- The commonest failure is the polite pattern: even, balanced, pleasant, and
+  like a thousand others. It offends no one and no one keeps it. A piece needs
+  a reason to be looked at twice: a tension, a surprise, a risk taken.
+- Use the whole range the medium has: mass against line, large against small,
+  crowded against empty, order against its breaking, solid black against bare
+  paper.
+- No house style. Two books get the same kind of picture only if they are the
+  same kind of book.
+- Do not mistake minimalism for sophistication, complexity for craft, or
+  symbolism for depth. Do not spend effort on explaining. A strong piece
+  survives the removal of its explanation.`;
 
-THE LANGUAGE
-A drawing is one to three families of lines. A family is N lines. A point
-moves along each line as t goes from 0 to 1, and two formulas say where the
-point is: x from -1 (left edge) to 1 (right edge), y from 0 (top) to 1 (foot).
+const MATERIAL = `THE MATERIAL
+- One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
+  as a texture: stipple, hatching, a field of dots.
+- Print runs darker than the screen. A dot texture darker than half tone fuses
+  to black. Light textures hold. Solid black prints solid and strong, but a
+  field more than 60% black scorches and curls the paper.
+- The finest line that prints well is 2 dots wide. A lone dot is faint. A
+  white line cut into black needs 3 dots to stay open. Lines packed closer
+  than 4 dots, centre to centre, fuse into grey.
+- The field is tall and narrow, five to two, and small. Judge the piece at
+  31 mm wide, not enlarged.
+- The paper is thin and cheap, and the print fades in a few years.`;
 
-On paper one unit of x is 15 mm and one unit of y is 78 mm. Adding to y moves
-a point down. A line is 0.25 mm thick, 0.5 mm when heavy. Keep lines that run
-down the face at least 0.05 apart in x, and lines that run across it at least
-0.012 apart in y. A drawing that runs past the face is shrunk to fit it.
+const MEDIUM = `THE MEDIUM
+You write a program in JavaScript that draws the artwork dot by dot. The
+program is a list of statements. It may use the language, Math, and these
+and nothing else:
+${GUIDE}
+There is no text: no letters and no numerals. The program must finish in two
+seconds: one or two passes over every dot of the field with light arithmetic,
+or about a million steps of a simulation. It may be ${MAX_PROGRAM} characters long.
 
-A formula may use only:
-- numbers, + - * / ^ and brackets
-- ${VARIABLES.join(', ')}
-  i is the line's number from 0. n is how many lines. u is i scaled 0 to 1
-  (the first line 0, the last line 1). c is i scaled -1 to 1, and 0 on the
-  middle line of an odd family. t runs along the line. v is 0 on the front
-  and 1 on the back, never between. pi is 3.14159.
-- ${FUNCTION_NAMES.join(', ')}
-  mod(a, b), step(edge, x) is 1 when x is at least edge, clamp(x, lo, hi),
-  mix(a, b, k). noise(x) is one smooth curve that runs from -1 to 1 and
-  changes over about one unit of x: put i in its argument to give each line
-  its own. sqrt and log of a negative number, and pow of a negative base,
-  give no number and break the line: use abs.
-Angles are in radians. There is no "if": use show to hide part of a line.
-Each formula stands alone. It cannot use another formula or a name of your
-own, so write out again what two formulas share.
+Program whatever the idea needs: constructions, growth, flow, packing,
+tilings, simulations, fields, recursion, chance, hatching, stipple, the plot of
+a function, a structure taken from the shape of the book itself. These are
+possibilities, not a list to choose from. What is interesting as mathematics
+is not thereby good as a picture.
 
-Beside x and y a family may have:
-- heavy: the whole line is heavy when this is above 0.
-- show: the line is drawn only where this is above 0.
+The program runs once for each face, from the same start. Use back to make
+the back a counterpart of the front: a variation, a reverse, a later state.
+Draw it upright. If the program never reads back, the back is the front
+turned top to foot.`;
 
-The back draws the same formulas with v = 1. Use v to make the back a
-variation of the front: a turn, a later moment. If no formula uses v, the
-back is the front turned top to foot.
+export const BRIEF = [
+  'You make the artwork for a bookmark, for one book.',
+  OBJECT, ASKED, READING, JUDGMENT, MATERIAL,
+].join('\n\n');
 
-The design also has "short": a code for the title, printed small. Its
-initials or its main word, 2 to 5 capital letters.
+const DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
+judge finished pictures. You have not seen the designer's notes and you do not
+want them: a piece must stand without its explanation.
 
-How lines can lie, as bare skeletons. A drawing is what you do to one.
-  down the face     x = 0.9*c                       y = t
-  across the face   x = 2*t - 1                     y = 0.05 + 0.9*u
-  round a centre    x = 0.9*u*cos(2*pi*t)           y = 0.5 + 0.17*u*sin(2*pi*t)
-  out from a point  x = 0.9*t*cos(2*pi*u)           y = 0.5 + 0.17*t*sin(2*pi*u)
-  a spiral          x = 0.9*t*cos(2*pi*(5*t + u))   y = 0.5 + 0.17*t*sin(2*pi*(5*t + u))
-With 0.17 a round form is a true circle, 27 mm across. The face is tall, so a
-round form is usually stretched down it (up to 0.45) or its centre moves.
+Look at each picture as the object it will be, 31 mm wide in a reader's hand.
+Ask whether it belongs to this book, whether its composition was decided or
+only filled in, and whether a reader would keep it. Refuse the polite pattern,
+the stock image, clip art, the diagram, and anything that could serve any book.
+Do not praise. Say what is weak.`;
 
-Four finished drawings in this language, to show how it is used. Do not copy
-them and do not make a variation of one. Invent the drawing for the book.
+// ---- what the LLM returns ----
 
-${EXAMPLES.map(example).join('\n\n')}`;
-
-// What the model sent, made safe to draw and to print: the words reduced
-// to capitals, the lists cut to size. Formulas stay as written; the
-// drawing code reads them and reports the ones it cannot.
-function normalize(raw) {
-  const caps = (s, max, fallback) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, max) || fallback;
-  const text = (s, max) => (typeof s === 'string' ? s.slice(0, max) : undefined);
-  const families = (Array.isArray(raw?.families) ? raw.families : []).slice(0, 3).map(f => ({
-    lines: Math.min(60, Math.max(1, Math.round(Number(f?.lines) || 1))),
-    x: text(f?.x, 400) ?? '',
-    y: text(f?.y, 400) ?? '',
-    ...(text(f?.heavy, 400) ? { heavy: text(f.heavy, 400) } : {}),
-    ...(text(f?.show, 400) ? { show: text(f.show, 400) } : {}),
-  }));
-  const marks = (Array.isArray(raw?.marks) ? raw.marks : []).slice(0, 2)
-    .filter(m => MARKS.includes(m?.shape) && Number.isFinite(m?.x) && Number.isFinite(m?.y))
-    .map(m => ({ shape: m.shape, x: Math.min(1, Math.max(-1, m.x)), y: Math.min(1, Math.max(0, m.y)) }));
-  return {
-    idea: text(raw?.idea, 300) ?? '',
-    concept: caps(raw?.concept, 18, 'READING'),
-    short: caps(raw?.short, 5, 'BOOK'),
-    families,
-    marks,
-  };
-}
+const PROGRAM = 'The whole program: JavaScript statements, with no fences around them.';
+const Directions = z.object({
+  directions: z.array(z.object({
+    word: z.string().describe('One plain English noun, in capitals, for what the piece is about. It is printed above the artwork.'),
+    idea: z.string().describe('What is drawn and how it sits in the field, in one plain sentence. No praise, and nothing about what it means.'),
+    program: z.string().describe(PROGRAM),
+  })).describe('Three directions that differ in kind.'),
+});
+const Program = z.object({ program: z.string().describe(PROGRAM) });
+const Verdict = z.object({
+  choice: z.number().describe('The number of the picture you choose.'),
+  good: z.boolean().describe('True only if you would print it as it is and a reader would keep it.'),
+  weak: z.string().describe('What is weak in the one you chose, plainly, in one or two sentences.'),
+  change: z.string().describe('The one change that would do most to lift it.'),
+});
 
 // ---- the print's data ----
 
 // The largest serif size at which the title sets in the room above the
-// drawing: the longest word within the face, and the lines within 150
+// artwork: the longest word within the face, and the lines within 150
 // dots. Widths are estimates (capitals and lowercase of DejaVu Serif), kept
 // wide so the real setting never runs over.
 function titleSize(title) {
@@ -245,25 +214,59 @@ function titleSize(title) {
   return 19;
 }
 
-export function bookmarkData({ title, design, number, art = render(design) }) {
+// A code for the title, printed small: the initials of its main words, or
+// the start of a one-word title.
+export function shortOf(title) {
+  const words = title.toUpperCase().split(/[^A-Z0-9]+/).filter(w => w && !['THE', 'A', 'AN', 'AND', 'OF', 'IN', 'ON', 'TO', 'FOR'].includes(w));
+  if (words.length > 1) return words.map(w => w[0]).join('').slice(0, 5);
+  return (words[0] || 'BOOK').slice(0, 4);
+}
+
+const wordOf = s => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 18) || 'READING';
+
+// The template's data for a piece: `front` and `back` are fields of dots.
+export function bookmarkData({ title, word, number, front, back }) {
+  const concept = wordOf(word);
   return {
     n: String(number).padStart(2, '0'),
-    short: design.short,
-    concept: design.concept,
-    concept_size: design.concept.length > 13 ? 21 : 24,
+    short: shortOf(title),
+    concept,
+    concept_size: concept.length > 13 ? 21 : 24,
     title: escapeHtml(title),
     title_size: titleSize(title),
-    front_art: art.front_art,
-    back_art: art.back_art,
+    front_art: toPng(turned(front)),
+    back_art: toPng(back),
   };
 }
 
-// The seeded template's sample (scripts/build-bookmark-template.mjs).
+// The seeded template's sample (scripts/build-bookmark-template.mjs): rows
+// of a calm sea, and one line that will not lie level with them.
 export const sample = {
   title: 'Moby-Dick',
+  word: 'PURSUIT',
   number: 1,
-  design: { idea: '', concept: 'PURSUIT', short: 'MOBY', families: EXAMPLES[3].families, marks: [] },
+  program: `var horizon = 150;
+for (var k = 0; k < 34; k++) {
+  var y = horizon + 14 * k + 0.16 * k * k;
+  var points = [];
+  for (var x = -4; x <= W + 4; x += 4) points.push([x, y + (1.5 + k * 0.22) * Math.sin(x / (9 + k) + k * 1.7)]);
+  path(points, k % 6 === 0 ? 3 : 2);
+}
+ink(false);
+fill([[150, horizon - 6], [W, 250], [W, H], [70, H]]);
+ink(true);
+fill([[196, 0], [204, 0], [118, H], [96, H]]);
+ink(false);
+line(200, 0, 107, H, 2);
+ink(true);
+disc(back ? 60 : 200, back ? 560 : 70, back ? 26 : 13);`,
 };
+
+export async function sampleData() {
+  const front = await draw(sample.program);
+  const back = await draw(sample.program, { back: true });
+  return bookmarkData({ ...sample, front, back });
+}
 
 // ---- generate, then print ----
 
@@ -271,173 +274,261 @@ const settings = config => ({
   title: String(config.title ?? '').trim().slice(0, 120),
   author: String(config.author ?? '').trim().slice(0, 80),
   direction: String(config.direction ?? '').trim().slice(0, 300),
-  model: String(config.geminiModel ?? '').trim() || undefined,
+  models: String(config.geminiModel ?? '').split(',').map(m => m.trim()).filter(Boolean).slice(0, 4),
 });
 
-// How many times the model looks at its drawing after the first draft.
-const MAX_LOOKS = 2;
-
+const MAX_ROUNDS = 2; // revisions the art director may ask for
 // Gemini's guide for its 3 series says to leave the temperature at 1: lower
 // values can make those models loop or do worse.
 const TEMPERATURE = 1;
+// Time inside one request (the route has 60 seconds, a call up to 45): a
+// call starts only this early, and a drawing (up to 8 seconds) only this
+// early.
+const CALL_BY_MS = 9000;
+const DRAW_BY_MS = 46_000;
 
-const sameFormulas = (a, b) => JSON.stringify(a.families) === JSON.stringify(b.families);
-const copied = design => EXAMPLES.some(e => sameFormulas(e, design));
+const text = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+// A program as the model sent it, without the fences some models add.
+const programOf = raw => text(raw?.program, MAX_PROGRAM + 200).replace(/^```[a-z]*\s*\n/i, '').replace(/\n```\s*$/, '');
+const picture = piece => ({ mimeType: 'image/png', data: toPng(unpack(piece.bits), 2).split(',')[1] });
+const drawn = piece => Boolean(piece.bits);
+const waiting = piece => !piece.bits && !piece.failed;
 
-// One LLM call. When the provider refuses the slip's own model (an id it
-// does not know, or one the key has no access to or no quota for), the
-// account's default model answers and `fellBack` says so.
-async function ask(ctx, model, req) {
-  try {
-    return { reply: await ctx.llm.generateObject({ ...req, model }), fellBack: false };
-  } catch (err) {
-    if (!model || !/^Gemini (403|404|429)\b/.test(err.message)) throw err;
-    ctx.log(`! model "${model}" did not answer (${err.message.slice(0, 80)}); using the default model`);
-    return { reply: await ctx.llm.generateObject(req), fellBack: true };
+// One LLM call, by the first of the slip's models the provider lets this
+// key use. A model it refuses (an id it does not know, or one the key has
+// no access to or no quota left for) is out for the rest of this Generate,
+// and the account's default model answers when all are out. cur.by is the
+// model that answered ('' for the default).
+async function ask(job, req) {
+  const { ctx, set, cur } = job;
+  const full = { ...req, temperature: TEMPERATURE, ...(cur.thinking ? { thinking: cur.thinking } : {}) };
+  cur.out ??= [];
+  for (const model of set.models) {
+    if (cur.out.includes(model)) continue;
+    try {
+      const reply = await ctx.llm.generateObject({ ...full, model });
+      cur.by = model;
+      return reply;
+    } catch (err) {
+      if (!/^Gemini (403|404|429)\b/.test(err.message)) throw err;
+      ctx.log(`! model "${model}" did not answer (${err.message.slice(0, 80)}); trying the next`);
+      cur.out.push(model);
+    }
+  }
+  const reply = await ctx.llm.generateObject(full);
+  cur.by = '';
+  return reply;
+}
+
+// Draw what is written and not yet drawn, while there is time.
+async function drawPending({ ctx, cur, started }) {
+  for (const piece of cur.pieces) {
+    if (!waiting(piece) || Date.now() - started > DRAW_BY_MS) continue;
+    const t = Date.now();
+    try {
+      const dots = await draw(piece.program);
+      const seen = measure(dots);
+      if (seen.blocked) piece.failed = seen.problems.join(' ');
+      else Object.assign(piece, { bits: pack(dots), problems: seen.problems });
+    } catch (err) {
+      piece.failed = err.message;
+    }
+    ctx.log(`drew ${piece.word} in ${Date.now() - t} ms${piece.failed ? `: ${piece.failed}` : ''}`);
+  }
+  // The back of the finished piece. A program that never reads `back`
+  // draws one face; so does one whose back fails or cannot print.
+  if (cur.stage === 'back' && Date.now() - started <= DRAW_BY_MS) {
+    const piece = cur.pieces[0];
+    let back = turned(unpack(piece.bits));
+    if (/\bback\b/.test(piece.program)) {
+      try {
+        const dots = await draw(piece.program, { back: true });
+        if (!measure(dots).blocked) back = dots;
+      } catch (err) {
+        ctx.log(`! the back failed: ${err.message}`);
+      }
+    }
+    cur.back = pack(back);
+    cur.stage = 'done';
   }
 }
 
-// Draw a design and list what is wrong with it as a print.
-function judge(design) {
-  const art = render(design);
-  const problems = [...art.problems];
-  if (copied(design)) problems.unshift('This is one of the examples, not a drawing for this book. Invent one.');
-  return { design, art, problems };
+const bookLine = set => `The book: "${set.title}"${set.author ? ` by ${set.author}` : ''}.${set.direction ? `\nThe reader asks: ${set.direction}` : ''}`;
+const cannotPrint = piece => (piece.problems?.length ? `It cannot print as it is: ${piece.problems.join(' ')}` : '');
+
+// The next stage that needs the LLM, if its drawings are ready.
+async function think(job) {
+  const { set, cur } = job;
+  const book = bookLine(set);
+
+  if (cur.stage === 'write') {
+    const reply = await ask(job, {
+      schema: Directions,
+      prompt: [
+        BRIEF,
+        MEDIUM,
+        book,
+        cur.last ? `Your last piece for this book was ${cur.last.word}: ${cur.last.idea} Do not repeat it.` : '',
+        'Make three directions for the artwork that differ in kind, each as a finished program.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    cur.pieces = (Array.isArray(reply?.directions) ? reply.directions : [])
+      .map(d => ({ word: wordOf(d?.word), idea: text(d?.idea, 400), program: programOf(d) }))
+      .filter(d => d.program)
+      .slice(0, 3);
+    if (!cur.pieces.length) throw new Error('The model wrote no program. Generate again.');
+    cur.stage = 'pick';
+    return;
+  }
+
+  if (cur.stage === 'pick') {
+    if (cur.pieces.some(waiting)) return; // the next request goes on drawing
+    const shown = cur.pieces.filter(drawn);
+    if (!shown.length) throw new Error(`No direction could be drawn. ${cur.pieces[0]?.failed ?? ''} Generate again.`);
+    const reply = await ask(job, {
+      schema: Verdict,
+      images: shown.map(picture),
+      prompt: [
+        DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
+        `${shown.length === 1 ? 'One picture follows: proposal 1' : `${shown.length} pictures follow, in order: proposals 1 to ${shown.length}`} for this book's artwork. Each shows the field at two pixels to a dot.`,
+        shown.map((p, n) => (cannotPrint(p) ? `Proposal ${n + 1}: ${cannotPrint(p)}` : '')).filter(Boolean).join('\n'),
+        'Choose the strongest.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    const best = shown[Math.min(shown.length, Math.max(1, Math.round(Number(reply.choice) || 1))) - 1];
+    cur.pieces = [best];
+    cur.verdict = { good: Boolean(reply.good) && !best.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    cur.stage = cur.verdict.good ? 'back' : 'revise';
+    return;
+  }
+
+  if (cur.stage === 'revise') {
+    const [best] = cur.pieces;
+    const reply = await ask(job, {
+      schema: Program,
+      images: [picture(best)],
+      prompt: [
+        BRIEF,
+        MEDIUM,
+        book,
+        `This is your program for the piece ${best.word} (${best.idea}):\n\n${best.program}`,
+        'The picture is what it draws: the front, at two pixels to a dot.',
+        cannotPrint(best),
+        `The art director, who saw only the picture and the book's title, says:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+        'Revise the program to answer the art director. Change it as deeply as it needs, and keep what is strong. Return the whole program.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    cur.pieces = [best, { word: best.word, idea: best.idea, program: programOf(reply) }];
+    cur.stage = 'judge';
+    return;
+  }
+
+  if (cur.stage === 'judge') {
+    const [best, rival] = cur.pieces;
+    if (waiting(rival)) return;
+    cur.rounds += 1;
+    // A revision that did not draw, or that prints worse, loses unseen.
+    if (!drawn(rival) || rival.problems.length > best.problems.length || rival.program === best.program) {
+      cur.pieces = [best];
+      cur.stage = 'back';
+      return;
+    }
+    const reply = await ask(job, {
+      schema: Verdict,
+      images: [picture(best), picture(rival)],
+      prompt: [
+        DIRECTOR, OBJECT, JUDGMENT, MATERIAL, book,
+        `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is the designer's revision, made to answer what you said of picture 1:\nWhat is weak: ${cur.verdict.weak}\nWhat to change: ${cur.verdict.change}`,
+        [1, 2].map(n => (cannotPrint(cur.pieces[n - 1]) ? `Picture ${n}: ${cannotPrint(cur.pieces[n - 1])}` : '')).filter(Boolean).join('\n'),
+        'Choose the one to print.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    const kept = Math.round(Number(reply.choice)) === 1 ? best : rival;
+    cur.pieces = [kept];
+    cur.verdict = { good: Boolean(reply.good) && !kept.problems.length, weak: text(reply.weak, 300), change: text(reply.change, 300) };
+    cur.stage = cur.verdict.good || cur.rounds >= MAX_ROUNDS || kept === best ? 'back' : 'revise';
+  }
 }
 
-const pct = n => Math.round(n * 100);
-
-// What the model is asked when it looks at its drawing.
-function lookPrompt(task, { design, art, problems }) {
-  const { facts } = art;
-  return [
-    BRIEF,
-    task,
-    `Your design: ${JSON.stringify(design)}`,
-    'The picture is that design as it will print: the front face, 248 by 640 dots.',
-    `Measured: ${facts.lines} strokes drawn (a line that show breaks counts once for each piece), ink on ${pct(facts.ink)}% of the face, ${pct(facts.width)}% of the width and ${pct(facts.height)}% of the height used.`,
-    problems.length ? `It cannot print like this:\n${problems.map(p => `- ${p}`).join('\n')}` : 'It is fit to print. Whether it is good is for you to judge.',
-    'Look at the picture as its designer. Does it show the idea, or is it only a pattern? Would the same drawing do as well for another book? Does it look like a thing? Is it one system? Does it sit well on the tall face, with room to breathe? Is any line crowded, broken or stray? Would you be glad to print it?',
-    'If it is right, answer good and return the design unchanged. If it is not, answer not good, say what you are changing, and return the revised design.',
-  ].join('\n\n');
+// What the status line says of where Generate stands.
+function noteOf(cur) {
+  if (cur.slow) return 'Gemini was slow. Trying again with less thinking.';
+  if (cur.stage === 'pick') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Choosing one.`;
+  if (cur.stage === 'revise') return `Chose ${cur.pieces[0].word}. Revising it.`;
+  if (cur.stage === 'judge') return 'Revised. Judging the revision.';
+  if (cur.stage === 'back') return 'Finishing.';
+  const by = cur.out?.length ? ` Made by ${cur.by || 'the default model'}: ${cur.out.join(' and ')} did not answer.` : '';
+  if (cur.verdict && !cur.verdict.good && cur.verdict.weak) return `Ready, with doubts: ${cur.verdict.weak}${by}`;
+  return by ? `Ready. See the preview.${by}` : undefined;
 }
 
-// What the model is asked when its last look ended in a revision: the
-// revision has not been seen, so it chooses between the two.
-function choosePrompt(task, first, second) {
-  const state = ({ problems }) => (problems.length ? `It cannot print like this: ${problems.join(' ')}` : 'It is fit to print.');
-  return [
-    BRIEF,
-    task,
-    `Picture 1 is the design you had: ${JSON.stringify(first.design)}\n${state(first)}`,
-    `Picture 2 is your revision of it, which you have not seen until now: ${JSON.stringify(second.design)}\n${state(second)}`,
-    'Each picture is the front face as it will print, 248 by 640 dots. Look at both as their designer and choose the one to print: first or second. Choose the one that shows the idea more plainly and sits better on the face.',
-  ].join('\n\n');
-}
-
-const png = ({ art }) => ({ mimeType: 'image/png', data: art.look.split(',')[1] });
-const sameDrawing = (a, b) => sameFormulas(a, b) && JSON.stringify(a.marks) === JSON.stringify(b.marks);
-
-// Generate, one LLM call a request: the route that runs this has 60
-// seconds and a call may take 45 of them.
-// - The first request drafts a design. Its drawing becomes the data the
-//   template's stored sample becomes (slips.prepare saves it), and `more`
-//   asks the page to call again.
-// - Each later request (resume) shows the model the design on show, drawn
-//   and measured, and takes its revision if that has no more measured
-//   problems than what it replaces. This ends when the model calls the
-//   drawing good or has looked MAX_LOOKS times.
-// - A revision made at the last look has not been seen. One more request
-//   shows the model that revision beside the design it replaced, and the
-//   model chooses which prints. So what prints was always looked at.
-// state.current is the design on show (`before` is the design its unseen
-// revision replaced); state.count numbers the books (a new design for the
-// same book keeps its number).
+// Generate, one stage a request. state.current is the work in hand, and
+// after the last stage the piece on show; state.count numbers the books (a
+// new piece for the same book keeps its number). The data returned is the
+// piece to show now: none while nothing is drawn yet.
 export async function prepare({ config, state, ctx, resume }) {
-  const { title, author, direction, model } = settings(config);
-  if (!title) throw new Error('Type a title in the settings and save.');
+  const set = settings(config);
+  if (!set.title) throw new Error('Type a title in the settings and save.');
   const started = Date.now();
 
-  const key = [title, author, direction].join('|').toLowerCase();
-  const current = state.current?.key === key ? state.current : null;
-  const book = `"${title}"${author ? ` by ${author}` : ''}`;
-  const about = [`The book: ${book}.`, direction ? `The reader asks: ${direction}` : ''].filter(Boolean).join('\n');
-  const note = fellBack => (fellBack ? `The model ${model} did not answer. The default model made this design.` : undefined);
-  const failed = what => (err) => {
-    ctx.log(`! ${what} failed: ${err.message}`);
-    return null;
-  };
-
-  if (resume && current && !current.settled && current.before) {
-    const first = judge(current.before);
-    const second = judge(current.design);
-    const answer = await ask(ctx, model, {
-      schema: Choice,
-      prompt: choosePrompt(about, first, second),
-      images: [png(first), png(second)],
-      temperature: TEMPERATURE,
-    }).catch(failed('the choice'));
-    const kept = answer?.reply.keep === 'first' ? first : second; // no answer: what is on show stays
-    const { before: _, ...rest } = current;
-    if (answer) ctx.log(`chose for ${book}: the ${answer.reply.keep}, ${answer.reply.why} in ${Date.now() - started} ms`);
-    return {
-      state: { ...state, current: { ...rest, design: kept.design, settled: true } },
-      data: bookmarkData({ title, design: kept.design, number: current.number, art: kept.art }),
-      more: false,
-      note: note(answer?.fellBack),
-    };
-  }
-
-  if (resume && current && !current.settled && current.looks < MAX_LOOKS) {
-    const shown = judge(current.design);
-    const answer = await ask(ctx, model, {
-      schema: Review,
-      prompt: lookPrompt(about, shown),
-      images: [png(shown)],
-      temperature: TEMPERATURE,
-    }).catch(failed('the look'));
-    if (!answer) { // keep what is on show
-      return { state: { ...state, current: { ...current, settled: true } }, data: bookmarkData({ ...current, art: shown.art }), more: false };
-    }
-    const { reply: review, fellBack } = answer;
-    let kept = shown;
-    if (!(review.good && !shown.problems.length)) {
-      const revised = judge(normalize(review.design));
-      const better = revised.art.facts.ink > 0 && revised.problems.length <= shown.problems.length;
-      if (better && !sameDrawing(revised.design, shown.design)) kept = revised;
-    }
-    const looks = current.looks + 1;
-    const unseen = kept !== shown && looks >= MAX_LOOKS; // the last look revised: the choice comes next
-    const settled = !unseen && (review.good || looks >= MAX_LOOKS); // good with problems left: it stands by the draft; stop asking
-    ctx.log(`looked at ${book} (${looks}): ${review.good ? 'good' : `revised, ${review.why}`} (${kept.problems.length} problems left) in ${Date.now() - started} ms`);
-    return {
-      state: { ...state, current: { ...current, design: kept.design, looks, settled, ...(unseen ? { before: shown.design } : {}) } },
-      data: bookmarkData({ title, design: kept.design, number: current.number, art: kept.art }),
-      more: !settled,
-      note: note(fellBack),
-    };
-  }
-
-  const task = [
-    about,
-    current ? `Your last design for this book was ${current.design.concept}: ${current.design.idea || 'no note'} Make a different one: another idea, or the same idea as a clearly different system of lines.` : '',
-  ].filter(Boolean).join('\n');
-  const { reply, fellBack } = await ask(ctx, model, { schema: Design, prompt: `${BRIEF}\n\n${task}`, temperature: TEMPERATURE });
-  const made = judge(normalize(reply));
-  if (!made.art.facts.ink) throw new Error('The design did not draw. Generate again.');
-
+  const key = [set.title, set.author, set.direction].join('|').toLowerCase();
+  const before = state.current?.key === key ? state.current : null;
   const count = Number.isInteger(state.count) ? state.count : 0;
-  const number = current ? current.number : count + 1;
-  ctx.log(`drafted ${book}: ${made.design.concept} (${made.problems.length} problems) in ${Date.now() - started} ms`);
+  let cur;
+  if (resume && before?.stage && before.stage !== 'done') {
+    cur = structuredClone(before);
+  } else {
+    cur = {
+      key,
+      title: set.title,
+      number: before ? before.number : count + 1,
+      stage: 'write',
+      pieces: [],
+      rounds: 0,
+      ...(before?.word ? { last: { word: before.word, idea: before.idea ?? '' } } : {}),
+    };
+  }
+  delete cur.slow;
+
+  const job = { ctx, set, cur, started };
+  await drawPending(job);
+  if (cur.stage !== 'done' && Date.now() - started < CALL_BY_MS) {
+    try {
+      await think(job);
+    } catch (err) {
+      const kept = cur.pieces.find(drawn);
+      if (/timed out/.test(err.message) && cur.thinking !== 'low') {
+        cur.thinking = 'low'; // the same stage again, with less thinking
+        cur.slow = true;
+      } else if (kept && ['revise', 'judge'].includes(cur.stage)) {
+        ctx.log(`! ${cur.stage} failed: ${err.message}; keeping ${kept.word}`);
+        cur.pieces = [kept];
+        cur.stage = 'back';
+      } else throw err;
+    }
+    await drawPending(job);
+  }
+
+  const show = cur.pieces.find(drawn);
+  const data = show
+    ? bookmarkData({ title: set.title, word: show.word, number: cur.number, front: unpack(show.bits), back: cur.back ? unpack(cur.back) : turned(unpack(show.bits)) })
+    : undefined;
+  const note = noteOf(cur);
+  if (cur.stage === 'done') {
+    const [piece] = cur.pieces;
+    ctx.log(`made ${piece.word} for "${set.title}": ${cur.verdict?.good ? 'good' : `doubts, ${cur.verdict?.weak ?? 'none given'}`}`);
+    // The work is over: keep what the next Generate and Print need.
+    cur = { key, title: set.title, number: cur.number, stage: 'done', word: piece.word, idea: piece.idea, program: piece.program, verdict: cur.verdict ?? null };
+  }
   return {
-    state: { ...state, count: Math.max(count, number), current: { key, title, number, design: made.design, looks: 0, settled: false } },
-    data: bookmarkData({ title, design: made.design, number, art: made.art }),
-    more: true,
-    note: note(fellBack),
+    state: { ...state, count: Math.max(count, cur.number), current: cur },
+    ...(data ? { data } : {}),
+    more: cur.stage !== 'done',
+    ...(note ? { note } : {}),
   };
 }
 
-// Print: the template with its stored sample, which is the design on show.
+// Print: the template with its stored sample, which is the piece on show.
 export async function run({ state, ctx }) {
   if (!state.current) throw new Error('Generate a design first.');
   const tpl = await ctx.getTemplate(templates[0]);

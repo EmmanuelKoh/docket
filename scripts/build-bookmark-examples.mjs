@@ -1,31 +1,32 @@
 // Builder for the Bookmark slip's example pictures in docs/images/, from
 // scripts/bookmark-examples.json. Run: node scripts/build-bookmark-examples.mjs
 //
-// The examples file holds designs from trials of the slip's brief
-// (plugins/bookmark.js). In a trial a model got the brief and a book,
-// wrote a design, was shown it drawn and measured by
-// plugins/bookmark-draw.js, and revised it, two times at most. The model
-// was Claude standing in for Gemini, so the pictures show what the brief
-// and the look step produce, not what Gemini does. Round 1 used the brief
-// before it told the model to choose how the lines lie; round 2 used the
-// brief after. Each book has every version in order and the number of the
-// version the model kept. Nothing was left out or redrawn.
+// The examples file holds the programs from trials of the slip's brief
+// (plugins/bookmark.js). In a trial a model got the brief and a book, wrote
+// three directions as programs (A, B, C), saw them drawn, chose one as the
+// art director, and revised it two times at most (r1, r2). `kept` names the
+// version it kept, and `verdict` is its own answer to "would a reader keep
+// it?". The model was Claude standing in for Gemini, so the pictures show
+// what the brief and the process produce, not what Gemini does. Nothing was
+// left out or redrawn. The trial's kit was the first twelve names of the
+// kit in plugins/bookmark-kit.js; its programs draw the same dots here.
 //
-// - bookmark-examples.png: the kept drawing of every trial.
-// - bookmark-looks.png: four trials, the first draft beside the kept one.
+// - bookmark-examples.png: the kept piece of every trial.
+// - bookmark-directions.png: two trials, the three directions and the
+//   kept piece.
 import fs from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 import { PNG } from 'pngjs';
-import { ART_H, ART_W, render } from '../plugins/bookmark-draw.js';
+import { ART_H, ART_W, draw, toPng } from '../plugins/bookmark-draw.js';
 import { escapeHtml } from '../render/escape-html.js';
 
 const here = name => new URL(name, import.meta.url);
 const trials = JSON.parse(fs.readFileSync(here('./bookmark-examples.json'), 'utf8'));
 const font = name => here(`../render/fonts/${name}`).pathname;
 
-const GAP = 44; // between drawings
+const GAP = 44; // between pictures
 const EDGE = 40; // around the sheet
-const LABEL = 96; // room under a drawing for its title and word
+const LABEL = 96; // room under a picture for its lines of text
 
 // A title on one or two lines of about 26 characters.
 function lines(title) {
@@ -38,15 +39,24 @@ function lines(title) {
   return out;
 }
 
-// One drawing with its title and word under it, as SVG at (x, y).
-function cell(x, y, { title, design, note }) {
+// One picture with a title and a note under it, as SVG at (x, y). A
+// program that does not draw leaves its frame empty and says so.
+async function cell(x, y, { title, program, note }) {
+  let image = '';
+  let failed = false;
+  try {
+    image = `<image x="${x}" y="${y}" width="${ART_W}" height="${ART_H}" href="${toPng(await draw(program))}" style="image-rendering:pixelated"/>`;
+  } catch {
+    failed = true;
+  }
   const text = lines(title).map((line, n) =>
     `<text x="${x}" y="${y + ART_H + 30 + n * 22}" font-family="DejaVu Sans" font-size="17" fill="#000">${escapeHtml(line)}</text>`);
   const under = y + ART_H + 30 + lines(title).length * 22;
   return [
-    `<image x="${x}" y="${y}" width="${ART_W}" height="${ART_H}" href="${render(design).look}" style="image-rendering:pixelated"/>`,
+    `<rect x="${x - 1}" y="${y - 1}" width="${ART_W + 2}" height="${ART_H + 2}" fill="none" stroke="#c8c8c8"/>`,
+    image,
     ...text,
-    `<text x="${x}" y="${under}" font-family="DejaVu Sans Mono" font-size="14" letter-spacing="1" fill="#000">${escapeHtml(note ?? design.concept)}</text>`,
+    `<text x="${x}" y="${under}" font-family="DejaVu Sans Mono" font-size="14" letter-spacing="1" fill="#000">${escapeHtml(failed ? 'DID NOT DRAW' : note)}</text>`,
   ].join('\n');
 }
 
@@ -61,31 +71,26 @@ function write(name, width, height, parts) {
   console.log(`wrote docs/images/${name} (${width} by ${height}, ${png.length} bytes)`);
 }
 
-// Every trial's kept drawing, six to a row.
+// Every trial's kept piece, in one row.
 {
-  const PER_ROW = 6;
-  const rows = Math.ceil(trials.length / PER_ROW);
-  const parts = trials.map((t, n) => cell(
-    EDGE + (n % PER_ROW) * (ART_W + GAP),
-    EDGE + Math.floor(n / PER_ROW) * (ART_H + LABEL + GAP),
-    { title: t.title, design: t.versions[t.kept - 1] },
-  ));
-  write('bookmark-examples.png', 2 * EDGE + PER_ROW * ART_W + (PER_ROW - 1) * GAP, 2 * EDGE + rows * (ART_H + LABEL) + (rows - 1) * GAP, parts);
+  const parts = [];
+  for (const [n, t] of trials.entries()) {
+    parts.push(await cell(EDGE + n * (ART_W + GAP), EDGE, { title: t.title, program: t.versions[t.kept], note: t.word }));
+  }
+  write('bookmark-examples.png', 2 * EDGE + trials.length * ART_W + (trials.length - 1) * GAP, 2 * EDGE + ART_H + LABEL, parts);
 }
 
-// The look at work: the first draft, then what the model kept after it saw
-// its drawings. Two trials to a row.
+// Two trials from the first thought to the kept piece: the three
+// directions, then what the art director's pick became.
 {
-  const shown = ['Meditations', 'Dune', 'Crime and Punishment', 'Beloved']
-    .map(title => trials.findLast(t => t.title === title));
-  const PAIR = 2 * ART_W + GAP;
-  const parts = shown.flatMap((t, n) => {
-    const x = EDGE + (n % 2) * (PAIR + 2 * GAP);
-    const y = EDGE + Math.floor(n / 2) * (ART_H + LABEL + GAP);
-    return [
-      cell(x, y, { title: t.title, design: t.versions[0], note: `FIRST DRAFT: ${t.versions[0].concept}` }),
-      cell(x + ART_W + GAP, y, { title: '', design: t.versions[t.kept - 1], note: `KEPT: ${t.versions[t.kept - 1].concept}` }),
-    ];
-  });
-  write('bookmark-looks.png', 2 * EDGE + 2 * PAIR + 2 * GAP, 2 * EDGE + 2 * (ART_H + LABEL) + GAP, parts);
+  const shown = ['The Old Man and the Sea', 'Crime and Punishment'].map(title => trials.find(t => t.title === title));
+  const parts = [];
+  for (const [row, t] of shown.entries()) {
+    const y = EDGE + row * (ART_H + LABEL + GAP);
+    for (const [n, name] of ['A', 'B', 'C'].entries()) {
+      parts.push(await cell(EDGE + n * (ART_W + GAP), y, { title: n ? '' : t.title, program: t.versions[name], note: `DIRECTION ${name}` }));
+    }
+    parts.push(await cell(EDGE + 3 * (ART_W + GAP) + GAP, y, { title: '', program: t.versions[t.kept], note: `KEPT: ${t.word}` }));
+  }
+  write('bookmark-directions.png', 2 * EDGE + 4 * ART_W + 4 * GAP, 2 * EDGE + 2 * (ART_H + LABEL) + GAP, parts);
 }
