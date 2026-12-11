@@ -65,7 +65,21 @@ export type Slip = {
   lastRunText?: string;
   lastRunRed?: boolean;
   fields?: ConfigField[];
-  state?: Record<string, unknown>;
+  /** The versions of what it prepared, when its module keeps any (slips.get) */
+  versions?: SlipChoices;
+};
+
+// A module's versions of what it prepared: each a picture with a name, a
+// status and whether it is the one on show; `note` is a sentence about them.
+export type SlipChoices = {
+  items: {
+    id: string;
+    label: string;
+    status: string;
+    image: string;
+    shown: boolean;
+  }[];
+  note?: string;
 };
 
 // The module part of a pair (slips.list): what the display needs of it.
@@ -99,7 +113,11 @@ type PluginRecord = {
   state?: Record<string, unknown>;
 };
 
-export type SlipPair = { module: SlipModule; record: PluginRecord | null };
+export type SlipPair = {
+  module: SlipModule;
+  record: PluginRecord | null;
+  choices?: SlipChoices;
+};
 
 type TemplateRow = { name: string; updatedAt?: string | null };
 // template name -> updatedAt (epoch ms), the thumbnail's version
@@ -286,7 +304,6 @@ export function systemSlip(
             : 'never run',
     lastRunRed: !!record.lastError,
     fields: configFields(record.config, module.configLabels),
-    state: record.state || {},
   };
 }
 
@@ -340,10 +357,13 @@ export async function getSlip(
     throw err;
   });
   if (pair) {
-    const { module, record } = pair;
+    const { module, record, choices } = pair;
     if (!record) return null;
     const templates = (await templatesList(caller)) as TemplateRow[];
-    return systemSlip({ module, record }, versionsOf(templates));
+    return {
+      ...systemSlip({ module, record }, versionsOf(templates)),
+      ...(choices?.items.length ? { versions: choices } : {}),
+    };
   }
   const slips = await listSlips(caller);
   return slips.find((s) => s.kind === 'template' && s.slug === slug) || null;

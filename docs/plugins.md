@@ -154,6 +154,8 @@ that book.
 - Each Generate makes a new piece. For the same book, it asks Gemini for
   other directions.
 - Print prints what the preview shows. It does not call Gemini.
+- The Versions plate shows each direction and each revision. Select a
+  version to put it in the preview.
 - Generate needs `GEMINI_API_KEY`.
 
 To print a bookmark:
@@ -164,8 +166,10 @@ To print a bookmark:
 4. Wait until the status shows Ready. A piece can take three minutes.
    You can open other pages while you wait. Keep the browser tab open.
 5. Look at the preview at the top of the page.
-6. Select Generate again for a different piece.
-7. Select Print.
+6. Look at the versions below the keys. To use a different version,
+   select it.
+7. Select Generate again for different pieces.
+8. Select Print.
 
 Generate saves the settings before it starts. Use Save to change a
 setting without a new piece.
@@ -202,6 +206,25 @@ The art director does not read the notes of the designer. Thus a piece
 cannot pass because of its explanation. If the art director is not
 satisfied at the end, the status line gives its last objection. Select
 Generate again for a different piece.
+
+### Versions
+
+The Versions plate keeps each direction and each revision that the
+plugin drew. A new Generate replaces them.
+
+- Chosen: the direction that the art director chose.
+- Kept: the version that the art director kept at the end.
+- Shown: the version that the preview shows and that Print prints.
+
+Select a version to show it. The art director's last objection stays
+below the versions.
+
+![The Bookmark slip page with the Versions plate: three directions and two revisions as small pieces of paper, with Chosen under the second direction and Kept, Shown under the second revision](images/bookmark-versions.jpg)
+
+The picture is from a test with the trial programs, not from Gemini.
+
+If you select Print while Generate works, the plugin prints the version
+that the preview shows at that time. Generate continues.
 
 The instructions to Gemini give principles of judgment and the properties
 of the paper. They do not give a style. The plugin also tells Gemini what
@@ -308,6 +331,10 @@ export const configLabels = { someKey: 'label' };
 // returns { state, data?, more?, note? }: what the next run prints, shown in the slip's preview.
 // more: true asks Generate to call again with resume: true, for the next step. note is a
 // sentence for the status line.
+// Optional with prepare: export function choices({ state }) returns { items, note? }, the
+// versions of what it prepared ({ id, label, status, image, shown }), and
+// export async function choose({ config, state, ctx, choice }) returns { state, data }
+// for the version to show.
 export async function run({ config, state, ctx }) {
   return { state };
 }

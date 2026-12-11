@@ -4,9 +4,10 @@
 // name and the Back key with the printer lamp. The front plate says what
 // the slip is (or when a template was last saved) and carries its key
 // well, the red Print test last; a template slip's well also holds Edit
-// (into the Studio) and a two-step Delete. For a plugin's slip, the
-// Schedule and Settings plates follow (one Save), then its templates,
-// each with a key into the Studio.
+// (into the Studio) and a two-step Delete. A slip that keeps versions of
+// what it prepared lays them out on the next plate. For a plugin's slip,
+// the Schedule and Settings plates follow (one Save), then its
+// templates, each with a key into the Studio.
 
 import '../slips.css';
 import type { Metadata } from 'next';
@@ -28,6 +29,7 @@ import { PrepareSlipButton } from '@/components/prepare-slip-button';
 import { PrintTestButton } from '@/components/print-test-button';
 import { SlipDraftProvider } from '@/components/slip-draft';
 import { SlipSystemPanel } from '@/components/slip-system-panel';
+import { SlipVersions } from '@/components/slip-versions';
 import { slipsRegister } from '@/lib/ops/slips.js';
 
 export const metadata: Metadata = { title: 'Slips' };
@@ -111,6 +113,14 @@ export default async function SlipPage({
               </PrintTestButton>
             )}
           </Plate>
+
+          {slip.versions ? (
+            <SlipVersions
+              id={slip.slug}
+              items={slip.versions.items}
+              note={slip.versions.note}
+            />
+          ) : null}
 
           {system ? (
             <>

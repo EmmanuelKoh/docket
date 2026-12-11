@@ -100,7 +100,12 @@ describe('slips.list', () => {
       defaultsConfig: { minConfidence: 0.6 },
     });
     expect(ingest?.record.config.ingestToken).toEqual(expect.any(String));
-    expect(await slipsGet(a.caller, { id: INGEST })).toEqual(ingest);
+    // slips.get is the same pair, with the versions of what the slip
+    // prepared (none for a slip that keeps none)
+    expect(await slipsGet(a.caller, { id: INGEST })).toEqual({
+      ...ingest,
+      choices: { items: [] },
+    });
     await expect(
       slipsGet(a.caller, { id: 'no-such-module' }),
     ).rejects.toMatchObject({ code: 'not_found' });

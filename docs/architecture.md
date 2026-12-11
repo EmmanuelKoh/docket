@@ -453,6 +453,12 @@ exports:
     which a call with `resume` does. `data` is left out by a step that has
     nothing new to show. `note` is a sentence for the owner about the
     step.
+  - Optionally, with `prepare`, the versions of what it prepared:
+    `choices({ state })` returns `{ items, note? }`, each item
+    `{ id, label, status, image, shown }` with `image` a data: URL
+    (`slips.get` answers it as `choices`), and
+    `choose({ config, state, ctx, choice })` returns `{ state, data }` for
+    the version to put on show (`slips.choose`).
   - `onMessage(envelope, { config, state, ctx })` returns
     `{ state, reply }`. `messages.deliver` calls it (`takesMessages`).
 - Optionally `hooks.credentials`: `[{ key, kind: 'token' }]`, config keys
@@ -510,6 +516,15 @@ what the preview showed. The answer is `{ prepared, more, note? }`. While
 `more` is true, the Generate key shows the note and calls again with
 `resume`, sixteen calls at most, so each request makes one LLM call and
 stays inside the function limit.
+
+`slips.choose` takes `{ id, choice }` and calls the module's `choose`. It
+stores the returned `data` the same way, so the preview shows that
+version and a run prints it.
+
+A prepare step can take most of a minute, and the owner can print in that
+time. So `slips.prepare`, `slips.choose` and `slips.run` read the record
+again before they write it, and each writes only its own part: a run that
+hands its state back untouched leaves the stored state alone.
 
 **Ticks.** `runDue` claims the due plugins in one atomic step with a
 90-second lease, so two ticks never run the same plugin. A run that

@@ -14,7 +14,14 @@
 //     substrings: '/slips' also covers /api/slips/*.
 //   - The Bookmark slip runs the model's drawing program inside QuickJS
 //     (plugins/bookmark-draw.js). The engine stays external and is traced
-//     into the one route that draws.
+//     into the routes that draw.
+
+// The Bookmark slip's sandbox engine, for the routes that draw.
+const SANDBOX_ENGINE = [
+  './node_modules/quickjs-emscripten-core/**',
+  './node_modules/@jitl/quickjs-wasmfile-release-sync/**',
+  './node_modules/@jitl/quickjs-ffi-types/**',
+];
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -55,11 +62,8 @@ const nextConfig = {
     '/api/slips/run': ['./render/fonts/**'],
     // The Bookmark slip's sandbox: the engine is imported only when a
     // program is drawn, and it reads its .wasm from beside its own code.
-    '/api/slips/prepare': [
-      './node_modules/quickjs-emscripten-core/**',
-      './node_modules/@jitl/quickjs-wasmfile-release-sync/**',
-      './node_modules/@jitl/quickjs-ffi-types/**',
-    ],
+    '/api/slips/prepare': SANDBOX_ENGINE,
+    '/api/slips/choose': SANDBOX_ENGINE,
   },
   // The kit's sprites (public/hardware/*.png) are cached for good: a page
   // load then sends no request for them, and each request counts against
