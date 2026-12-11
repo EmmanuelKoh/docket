@@ -527,7 +527,9 @@ Slip page: one machine body. Nothing sits loose on the mat.
   key: pressing it puts that version in the receipt above, and the one
   shown is the pressed one. Nothing on this plate is red but a failure on
   its status line, and nothing on it prints. A note under the row gives
-  the slip's sentence about the versions. A template slip's well also
+  the slip's sentence about the versions. When the slip keeps more than
+  one set of versions, each set is a row under its name, engraved soft
+  ("Generate 3"), the newest set first. A template slip's well also
   has Edit (opens it in the Studio) and Delete. The status line prints at the left of the well ("Sent to
   the printer.", or the error in red).
 - Delete has two steps. Delete asks on the status line ("Delete this

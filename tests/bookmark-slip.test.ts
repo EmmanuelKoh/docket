@@ -539,8 +539,10 @@ describe('the bookmark module', () => {
       count: 1,
       current: {
         key: 'norwegian wood|haruki murakami|',
+        book: 'norwegian wood|haruki murakami',
         title: 'Norwegian Wood',
         number: 1,
+        run: 1,
         stage: 'done',
         word: 'LOSS',
         idea: 'A mass with a hole cut in it.',
@@ -581,7 +583,8 @@ describe('the bookmark module', () => {
         ],
         best: 'r1',
         picked: 'd2',
-        shown: 'r1',
+        shown: '1.r1',
+        past: [],
       },
     });
   });
@@ -602,14 +605,14 @@ describe('the bookmark module', () => {
     // while Generate works: the directions, then the choice, then a revision
     expect(choices({ state: {} })).toEqual({ items: [] });
     expect(names(steps[0].state)).toEqual([
-      ['d1', 'Direction 1', '', true],
-      ['d2', 'Direction 2', '', false],
-      ['d3', 'Direction 3', '', false],
+      ['1.d1', 'Direction 1', '', true],
+      ['1.d2', 'Direction 2', '', false],
+      ['1.d3', 'Direction 3', '', false],
     ]);
     expect(names(steps[1].state)).toEqual([
-      ['d1', 'Direction 1', '', false],
-      ['d2', 'Direction 2', 'Chosen', true],
-      ['d3', 'Direction 3', '', false],
+      ['1.d1', 'Direction 1', '', false],
+      ['1.d2', 'Direction 2', 'Chosen', true],
+      ['1.d3', 'Direction 3', '', false],
     ]);
 
     // at the end: the second revision drew a line the art director liked
@@ -618,11 +621,11 @@ describe('the bookmark module', () => {
     const listed = choices({ state: done });
     expect(listed.items.map((v) => [v.id, v.label, v.status, v.shown])).toEqual(
       [
-        ['d1', 'Direction 1', '', false],
-        ['d2', 'Direction 2', 'Chosen', false],
-        ['d3', 'Direction 3', '', false],
-        ['r1', 'Revision 1', 'Kept', true],
-        ['r2', 'Revision 2', '', false],
+        ['1.d1', 'Direction 1', '', false],
+        ['1.d2', 'Direction 2', 'Chosen', false],
+        ['1.d3', 'Direction 3', '', false],
+        ['1.r1', 'Revision 1', 'Kept', true],
+        ['1.r2', 'Revision 2', '', false],
       ],
     );
     expect(listed.note).toBe("The art director's doubts: Worse.");
@@ -630,7 +633,7 @@ describe('the bookmark module', () => {
     expect(listed.items[0].image).toBe(toPng(lines));
 
     // put the first direction on show: the print's data, and the mark moves
-    const shown = await choose({ state: done, ctx, choice: 'd1' });
+    const shown = await choose({ state: done, ctx, choice: '1.d1' });
     expect(shown.data).toEqual(
       bookmarkData({
         title: 'Norwegian Wood',
@@ -647,27 +650,27 @@ describe('the bookmark module', () => {
         v.shown,
       ]),
     ).toEqual([
-      ['d1', '', true],
-      ['d2', 'Chosen', false],
-      ['d3', '', false],
-      ['r1', 'Kept', false],
-      ['r2', '', false],
+      ['1.d1', '', true],
+      ['1.d2', 'Chosen', false],
+      ['1.d3', '', false],
+      ['1.r1', 'Kept', false],
+      ['1.r2', '', false],
     ]);
     // a version whose program draws its own back gets that back
-    const both = await choose({ state: shown.state, ctx, choice: 'r1' });
+    const both = await choose({ state: shown.state, ctx, choice: '1.r1' });
     expect(both.data.back_art).toBe(toPng(await draw(BOTH, { back: true })));
     // the piece that was kept is still the one the next Generate knows of
     expect(both.state.current).toMatchObject({
       best: 'r1',
-      shown: 'r1',
+      shown: '1.r1',
       word: 'LOSS',
     });
 
-    await expect(choose({ state: done, ctx, choice: 'r9' })).rejects.toThrow(
+    await expect(choose({ state: done, ctx, choice: '1.r9' })).rejects.toThrow(
       'That version is not there.',
     );
     await expect(
-      choose({ state: steps[1].state, ctx, choice: 'd1' }),
+      choose({ state: steps[1].state, ctx, choice: '1.d1' }),
     ).rejects.toThrow('Wait until Generate is ready.');
   });
 
@@ -990,6 +993,139 @@ describe('the bookmark module', () => {
     ).toEqual(['OMS', 'DUNE', 'DDIA', 'BOOK']);
   });
 
+  it('keeps the versions of the last three Generates for the same book', async () => {
+    type Listed = ReturnType<typeof choices>['items'];
+    const sets = (items: Listed) => {
+      const all: Record<string, string[]> = {};
+      for (const v of items) {
+        const name = v.group ?? '';
+        all[name] = [
+          ...(all[name] ?? []),
+          `${v.id}${v.status ? ` ${v.status}` : ''}${v.shown ? ' shown' : ''}`,
+        ];
+      }
+      return all;
+    };
+
+    // one Generate: one set, with no name
+    llm({ verdicts: [verdict(2, true)] });
+    const first = (await generate()).at(-1);
+    expect(sets(choices({ state: first?.state }).items)).toEqual({
+      '': ['1.d1', '1.d2 Kept shown', '1.d3'],
+    });
+
+    // a second for the same book: both sets, the newest first
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(3, false), verdict(2, true)], revisions: [BOTH] });
+    const second = (await generate(first?.state)).at(-1);
+    expect(second?.state.current).toMatchObject({ run: 2, number: 1 });
+    expect(sets(choices({ state: second?.state }).items)).toEqual({
+      'Generate 2': ['2.d1', '2.d2', '2.d3 Chosen', '2.r1 Kept shown'],
+      'Generate 1': ['1.d1', '1.d2 Kept', '1.d3'],
+    });
+
+    // a version of the first set goes on show, and prints as it was
+    const lines = await draw(LINES);
+    const shown = await choose({ state: second?.state, ctx, choice: '1.d1' });
+    expect(shown.data).toEqual(
+      bookmarkData({
+        title: 'Norwegian Wood',
+        word: 'MEMORY',
+        number: 1,
+        front: lines,
+        back: turned(lines),
+      }),
+    );
+    expect(sets(choices({ state: shown.state }).items)['Generate 1']).toEqual([
+      '1.d1 shown',
+      '1.d2 Kept',
+      '1.d3',
+    ]);
+    await expect(
+      choose({ state: shown.state, ctx, choice: '3.d1' }),
+    ).rejects.toThrow('That version is not there.');
+
+    // while the third works, the earlier sets stay; its own has no Kept yet
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true)] });
+    const working = await prepare({
+      // the same book with another direction is still the same book
+      config: { ...config, direction: 'more water' },
+      state: shown.state,
+      ctx,
+      resume: true,
+    });
+    expect(working.state.current).toMatchObject({
+      run: 3,
+      number: 1,
+      stage: 'pick',
+    });
+    expect(Object.keys(sets(choices({ state: working.state }).items))).toEqual([
+      'Generate 3',
+      'Generate 2',
+      'Generate 1',
+    ]);
+    expect(calls('write')[0].prompt).toContain(
+      'Your last piece for this book was SNOW',
+    );
+
+    // a fourth: three sets stay, the oldest goes
+    const third = await prepare({
+      config: { ...config, direction: 'more water' },
+      state: working.state,
+      ctx,
+      resume: true,
+    });
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true)] });
+    const fourth = (await generate(third.state)).at(-1);
+    expect(Object.keys(sets(choices({ state: fourth?.state }).items))).toEqual([
+      'Generate 4',
+      'Generate 3',
+      'Generate 2',
+    ]);
+
+    // another book starts again
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true)] });
+    const other = (
+      await generate(fourth?.state, { ...config, title: 'Dune' })
+    ).at(-1);
+    expect(other?.state.current).toMatchObject({ run: 1, number: 2, past: [] });
+    expect(sets(choices({ state: other?.state }).items)).toEqual({
+      '': ['1.d1 Kept shown', '1.d2', '1.d3'],
+    });
+  });
+
+  it('takes versions saved before runs were numbered as the first run', async () => {
+    llm({ verdicts: [verdict(2, true)] });
+    const now = (await generate()).at(-1)?.state.current as Record<
+      string,
+      unknown
+    >;
+    // as the last version of this file left it: no book, no run, a bare id
+    const { book: _book, run: _run, past: _past, ...old } = now;
+    const state = { count: 1, current: { ...old, shown: 'd3' } };
+    expect(
+      choices({ state }).items.map((v) => `${v.id}${v.shown ? ' shown' : ''}`),
+    ).toEqual(['1.d1', '1.d2', '1.d3 shown']);
+    const shown = await choose({ state, ctx, choice: '1.d1' });
+    expect(shown.state.current.shown).toBe('1.d1');
+
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true)] });
+    const next = (await generate(state)).at(-1);
+    expect(next?.state.current).toMatchObject({ run: 2, number: 1 });
+    expect(choices({ state: next?.state }).items.map((v) => v.group)).toEqual([
+      'Generate 2',
+      'Generate 2',
+      'Generate 2',
+      'Generate 1',
+      'Generate 1',
+      'Generate 1',
+    ]);
+  });
+
   it('prepare fails without a title, before any LLM call', async () => {
     await expect(
       prepare({ config: { ...config, title: '  ' }, state: {}, ctx }),
@@ -1118,14 +1254,14 @@ describe('slips.prepare and slips.run', () => {
         ],
       ),
     ).toEqual([
-      ['d1', '', false],
-      ['d2', 'Chosen', false],
-      ['d3', '', false],
-      ['r1', 'Kept', true],
+      ['1.d1', '', false],
+      ['1.d2', 'Chosen', false],
+      ['1.d3', '', false],
+      ['1.r1', 'Kept', true],
     ]);
     expect(
-      await slipsChoose(a.caller, { id: 'bookmark', choice: 'd3' }),
-    ).toEqual({ chosen: 'd3' });
+      await slipsChoose(a.caller, { id: 'bookmark', choice: '1.d3' }),
+    ).toEqual({ chosen: '1.d3' });
     const dots = await draw(DOTS);
     expect((await stored(a.caller))?.data).toMatchObject({
       concept: 'SNOW',
@@ -1136,7 +1272,7 @@ describe('slips.prepare and slips.run', () => {
       after.choices.items
         .filter((v: { shown: boolean }) => v.shown)
         .map((v: { id: string }) => v.id),
-    ).toEqual(['d3']);
+    ).toEqual(['1.d3']);
     await expect(
       slipsChoose(a.caller, { id: 'bookmark', choice: 'nope' }),
     ).rejects.toMatchObject({ code: 'invalid' });

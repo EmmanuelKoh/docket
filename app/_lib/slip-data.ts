@@ -78,6 +78,7 @@ export type SlipChoices = {
     status: string;
     image: string;
     shown: boolean;
+    group?: string;
   }[];
   note?: string;
 };
