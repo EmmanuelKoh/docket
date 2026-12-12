@@ -1431,7 +1431,7 @@ describe('the bookmark module', () => {
     // the slip's own list starts with the model that a free key can use
     const module = await import('@/plugins/bookmark.js');
     expect(module.defaults.config).toMatchObject({
-      geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash',
+      geminiModel: 'gemini-4-hydrogen',
       thinking: 'medium',
     });
   });
@@ -1474,8 +1474,8 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'head', note: '' },
     });
-    expect(refined.note).toBe(
-      'Refined the head. See the preview. Used 1 call and 4,000 tokens: 2,000 in, 500 out, 1,500 thinking.',
+    expect(refined.note).toMatch(
+      /^Refined the head: \d+% of it changed\. See the preview\. Used 2 calls and 8,000 tokens: 4,000 in, 1,000 out, 3,000 thinking\.$/,
     );
     expect(refined.state.current.spent).toMatchObject({ calls: 5 }); // the Generate's
 
@@ -1501,8 +1501,8 @@ describe('the bookmark module', () => {
       ctx,
       resume: true,
     });
-    expect(again.note).toBe(
-      'Refined the head. See the preview. Used 2 calls and 150 tokens: 100 in, 50 out, 0 thinking. 1 slow call was dropped and can be billed too.',
+    expect(again.note).toMatch(
+      /^Refined the head: \d+% of it changed\. See the preview\. Used 3 calls and 300 tokens: 200 in, 100 out, 0 thinking\. 1 slow call was dropped and can be billed too\.$/,
     );
   });
 
@@ -1950,7 +1950,7 @@ describe('the bookmark module', () => {
     // own distance from its artwork
     const state = last?.state as { current: Record<string, unknown> };
     generateObject.mockReset();
-    const BOTH_FACES = `${RUNS} if (back) rect(0, -400, 60, 400);`;
+    const BOTH_FACES = `${RUNS} rect(200, ${-up + 6}, 40, 24); if (back) rect(0, -400, 60, 400);`;
     llm({ heads: [{ runs: true, program: BOTH_FACES }] });
     const own = await prepare({
       config,
@@ -1996,7 +1996,9 @@ describe('the bookmark module', () => {
     expect(calls('head')[1].prompt).toMatch(
       /as the piece running on, and it could not be used: In its field the program does not draw the piece as it is: \d+% of the ink is in another place\./,
     );
-    expect(mended.note).toBe('Refined the head. See the preview.');
+    expect(mended.note).toMatch(
+      /^Refined the head: \d+% of it changed\. See the preview\.$/,
+    );
     expect(mended.state.current.heads.at(-1)).toEqual({
       id: 'h2',
       for: 'd1',
@@ -2062,11 +2064,13 @@ describe('the bookmark module', () => {
     });
     expect(out).toMatchObject({
       more: false,
-      note: 'Refined the artwork. See the preview.',
+      note: expect.stringMatching(
+        /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
+      ),
     });
-    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(generateObject).toHaveBeenCalledTimes(2); // the designer, then the art director
 
-    // one call: the designer gets its program, the picture and the note
+    // the designer gets its program, the picture and the note
     const [req] = calls('revise');
     const lines = await draw(LINES);
     expect(req).toMatchObject({ model: 'gemini-strong', temperature: 1 });
@@ -2083,7 +2087,7 @@ describe('the bookmark module', () => {
       "The art director, who saw the picture, the book's title and the word, said of it: Too even.\nWhat it would change: Make it risk something.",
     );
     expect(req.prompt).toContain(
-      'Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. Answer the reader first, and the art director where the two agree. Return the whole program.',
+      "Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. The change itself must be plain to see at the bookmark's real size. Answer the reader first, and the art director where the two agree. Return the whole program.",
     );
     expect(req.prompt).not.toContain('as deeply as it needs');
     expect(req.thinking).toBe('medium');
@@ -2219,9 +2223,11 @@ describe('the bookmark module', () => {
     });
     expect(out).toMatchObject({
       more: false,
-      note: 'Refined the head. See the preview.',
+      note: expect.stringMatching(
+        /^Refined the head: \d+% of it changed\. See the preview\.$/,
+      ),
     });
-    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(generateObject).toHaveBeenCalledTimes(2); // the designer, then the art director
 
     // the designer gets the piece and the head as it is, each as a picture
     // and as its program, and the note
@@ -2309,7 +2315,7 @@ describe('the bookmark module', () => {
     // a head whose program draws the back itself gets that drawing on the
     // back; one that does not is mirrored there
     generateObject.mockReset();
-    const OWN = `${STRIP} if (back) rect(200, 0, 48, 20);`;
+    const OWN = `${STRIP} rect(120, 0, 30, 14); if (back) rect(200, 0, 48, 20);`;
     llm({ heads: [OWN] });
     const own = await prepare({
       config,
@@ -2369,7 +2375,9 @@ describe('the bookmark module', () => {
     });
     expect(second).toMatchObject({
       more: false,
-      note: 'Refined the artwork. See the preview.',
+      note: expect.stringMatching(
+        /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
+      ),
     });
     const [, mend] = calls('revise');
     expect(mend.prompt).toContain(`${BROKEN}\n\nMend it`);
@@ -2404,8 +2412,8 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: 'Blacker.' },
     });
-    expect(heavy.note).toBe(
-      'Refined the artwork. See the preview. It may print badly: 70% of the field is black. More than 60% scorches and curls the paper. Open it up.',
+    expect(heavy.note).toMatch(
+      /^Refined the artwork: \d+% of it changed\. See the preview\. It may print badly: 70% of the field is black\. More than 60% scorches and curls the paper\. Open it up\.$/,
     );
 
     // a slow call is tried again with less thinking, once
@@ -2436,6 +2444,255 @@ describe('the bookmark module', () => {
     expect(calls('head')[0].thinking).toBe('low');
   });
 
+  it('refuses a refinement that draws the same picture, and says how much of a real one changed', async () => {
+    const state = await finished();
+    // another program, the same dots: back to the designer once, with
+    // the fault, and then given up. Nothing is added and nothing is shown
+    const SAME = `${LINES} var unused = 1;`;
+    llm({ revisions: [SAME, `${SAME} unused = 2;`] });
+    const first = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: 'Bolder.' },
+    });
+    expect(first).toMatchObject({
+      more: true,
+      note: 'The artwork did not draw. Mending it.',
+    });
+    expect(first.data).toBeUndefined();
+    await expect(
+      prepare({ config, state: first.state, ctx, resume: true }),
+    ).rejects.toThrow(
+      'The artwork was not refined: It draws the same artwork as before, dot for dot.',
+    );
+    expect(calls('revise')[1].prompt).toContain(
+      'it could not be used: It draws the same artwork as before, dot for dot. Make the change, and make it plain to see at the real size.',
+    );
+    expect(ids(first.state)).toEqual(ids(state));
+
+    // a change that no one will see is the same picture too
+    generateObject.mockReset();
+    llm({ revisions: [`${LINES} dot(3, 3);`, MASS] });
+    const faint = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(faint.more).toBe(true);
+    const mended = await prepare({
+      config,
+      state: faint.state,
+      ctx,
+      resume: true,
+    });
+    expect(calls('revise')[1].prompt).toMatch(
+      /It draws almost the same artwork as before: 0\.\d% of the ink is in another place, which no one will see\./,
+    );
+    // the second answer is a real change: the page says how much moved
+    expect(mended.note).toMatch(
+      /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
+    );
+    expect(Number(/(\d+)%/.exec(mended.note ?? '')?.[1])).toBeGreaterThan(50);
+
+    // a head is held to the same rule
+    generateObject.mockReset();
+    llm({ heads: [`${STRIP} var unused = 1;`, BAND] });
+    const head = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    expect(head.note).toBe('The head did not draw. Mending it.');
+    expect(calls('head')[0].prompt).toContain(
+      'The change itself must be plain to see at the real size.',
+    );
+    const headed = await prepare({
+      config,
+      state: head.state,
+      ctx,
+      resume: true,
+    });
+    expect(calls('head')[1].prompt).toContain(
+      'It draws the same head as before, dot for dot.',
+    );
+    expect(headed.note).toMatch(/^Refined the head: \d+% of it changed\./);
+  });
+
+  it('has the art director review a refinement, and keeps the refinement when the review fails', async () => {
+    const state = await finished();
+    const answer = (review: unknown) =>
+      generateObject.mockImplementation(async (req: Req) => {
+        if ('review' in req.schema.shape) {
+          if (review instanceof Error) throw review;
+          return { review };
+        }
+        return kind(req) === 'head'
+          ? { runs: false, program: BAND }
+          : { program: DOTS };
+      });
+
+    // the artwork: the art director sees the piece as it was and the
+    // refinement, with the word and the reader's request, and thinks least
+    answer('  The dots are even, but better than the lines.  ');
+    const art = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: 'Make it rain.' },
+    });
+    const review = calls().find((req) => 'review' in req.schema.shape) as Req;
+    expect(review.prompt).toMatch(/^You are the art director/);
+    expect(review.prompt).toContain(
+      'Picture 1 is the piece as it was. Picture 2 is a refinement of it. It was made to answer this request of the reader: Make it rain. The word printed with both is MEMORY.',
+    );
+    expect(review.prompt).toContain(
+      'Say what is weak in picture 2, and whether it is better than picture 1.',
+    );
+    expect(review.thinking).toBe('low');
+    expect(review.images).toEqual(
+      [await draw(LINES), await draw(DOTS)].map((dots) => ({
+        mimeType: 'image/png',
+        data: toPng(dots, 2).split(',')[1],
+      })),
+    );
+    // its sentence is on the status line, with the refinement on the
+    // plate, and in the state
+    expect(art.note).toMatch(
+      /^Refined the artwork: \d+% of it changed\. See the preview\. Art director: The dots are even, but better than the lines\.$/,
+    );
+    expect(
+      choices({ state: art.state }).items.find((v) => v.id === '1.u1')?.remarks,
+    ).toEqual(['Art director: The dots are even, but better than the lines.']);
+    expect(art.state.current.pieces.at(-1)).toMatchObject({
+      id: 'u1',
+      review: 'The dots are even, but better than the lines.',
+    });
+    expect(art.state.current.job).toBeUndefined();
+
+    // the next Refine of that version gets that sentence
+    generateObject.mockClear();
+    answer('Thin.');
+    generateObject.mockImplementationOnce(async () => ({ program: MASS }));
+    await prepare({
+      config,
+      state: art.state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(calls('revise')[0].prompt).toContain(
+      'said of it: The dots are even, but better than the lines.',
+    );
+
+    // a head: the art director sees the piece and the head, with the
+    // head's own brief, and the head gets its sentence
+    generateObject.mockClear();
+    answer('It is a bar, not a picture.');
+    const head = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'head', note: '' },
+    });
+    const headReview = calls().find(
+      (req) => 'review' in req.schema.shape,
+    ) as Req;
+    expect(headReview.prompt).toContain('You\njudge the head of a bookmark');
+    expect(headReview.prompt).toContain(
+      'The second is the head, at four pixels to a dot. It is a refinement of the head that was there.',
+    );
+    expect(headReview.images).toEqual([
+      {
+        mimeType: 'image/png',
+        data: toPng(await draw(LINES), 2).split(',')[1],
+      },
+      {
+        mimeType: 'image/png',
+        data: toPng(await draw(BAND, { h: HEAD_H }), 4).split(',')[1],
+      },
+    ]);
+    expect(head.note).toMatch(/Art director: It is a bar, not a picture\.$/);
+    expect(
+      choices({ state: head.state }).items.find((v) => v.id === '1.h2')
+        ?.remarks,
+    ).toEqual(['Art director: It is a bar, not a picture.']);
+    expect(head.state.current.heads.at(-1)).toMatchObject({
+      id: 'h2',
+      review: 'It is a bar, not a picture.',
+    });
+
+    // the review fails: the refinement stays on show and the page says
+    // that no review came
+    generateObject.mockClear();
+    answer(new Error('Gemini 500: oops'));
+    const lone = await prepare({
+      config,
+      state,
+      ctx,
+      request: { part: 'art', note: '' },
+    });
+    expect(lone).toMatchObject({ more: false });
+    expect(lone.note).toMatch(
+      /See the preview\. The art director did not answer: Gemini 500: oops$/,
+    );
+    expect(lone.state.current).toMatchObject({ shown: '1.u1' });
+    expect(lone.data?.front_art).toBe(toPng(turned(await draw(DOTS))));
+    expect(
+      choices({ state: lone.state }).items.find((v) => v.id === '1.u1')
+        ?.remarks,
+    ).toBeUndefined();
+  });
+
+  it('shows a refinement at once and asks the art director in the next request, when the designer took its time', async () => {
+    const state = await finished();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // the designer's call takes twenty seconds: no time is left in this
+      // request for another call
+      generateObject.mockImplementation(async (req: Req) => {
+        if ('review' in req.schema.shape) return { review: 'Still even.' };
+        vi.setSystemTime(Date.now() + 20_000);
+        return { program: DOTS };
+      });
+      const first = await prepare({
+        config,
+        state,
+        ctx,
+        request: { part: 'art', note: '' },
+      });
+      // the refinement is on show already, and the page calls again
+      expect(first.more).toBe(true);
+      expect(first.note).toMatch(
+        /^Refined the artwork: \d+% of it changed\. See the preview\. Asking the art director\.$/,
+      );
+      expect(first.data?.front_art).toBe(toPng(turned(await draw(DOTS))));
+      expect(first.state.current).toMatchObject({ shown: '1.u1' });
+      expect(generateObject).toHaveBeenCalledTimes(1);
+
+      // the next request is the art director's alone: nothing is drawn or
+      // shown again
+      const second = await prepare({
+        config,
+        state: first.state,
+        ctx,
+        resume: true,
+      });
+      expect(generateObject).toHaveBeenCalledTimes(2);
+      expect(second.more).toBe(false);
+      expect(second.data).toBeUndefined();
+      expect(second.note).toMatch(/Art director: Still even\.$/);
+      expect(second.state.current.pieces.at(-1)).toMatchObject({
+        id: 'u1',
+        review: 'Still even.',
+      });
+      expect(second.state.current.job).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refines only after a Generate, keeps six refinements, and adds to the run of the version on show', async () => {
     await expect(
       prepare({ config, state: {}, ctx, request: { part: 'art', note: '' } }),
@@ -2459,7 +2716,7 @@ describe('the bookmark module', () => {
     // seven refinements: the oldest goes
     for (let n = 1; n <= 7; n++) {
       generateObject.mockReset();
-      llm({ revisions: [`${LINES} dot(${n}, ${n});`] });
+      llm({ revisions: [`${LINES} rect(0, ${n * 40}, 80, 30);`] });
       const out = await prepare({
         config,
         state,
@@ -2829,7 +3086,9 @@ describe('slips.prepare and slips.run', () => {
     ).toEqual({
       prepared: 'bookmark',
       more: false,
-      note: 'Refined the artwork. See the preview.',
+      note: expect.stringMatching(
+        /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
+      ),
     });
     expect(calls('revise')[0].prompt).toContain('asks:\nFewer dots.');
     expect(
@@ -2839,7 +3098,8 @@ describe('slips.prepare and slips.run', () => {
       }),
     ).toMatchObject({
       more: false,
-      note: 'Refined the head. See the preview.',
+      // the head on show was made for another artwork: this one is new
+      note: 'Made the head. See the preview.',
     });
     const band = await draw(BAND, { h: HEAD_H });
     expect((await stored(a.caller))?.data).toMatchObject({
@@ -2948,9 +3208,17 @@ describe('slips.prepare and slips.run', () => {
     const a = await registered();
     const { module, record } = await slipsGet(a.caller, { id: 'bookmark' });
     expect(module.configOptions).toEqual({
+      geminiModel: [
+        'gemini-4-hydrogen',
+        'gemini-3.8-flash',
+        'gemini-3.6-flash',
+        'gemini-3.1-flash-lite',
+      ],
       thinking: ['low', 'medium', 'high', 'default'],
     });
     expect(record.config.thinking).toBe('medium');
+    expect(record.config.geminiModel).toBe('gemini-4-hydrogen');
+    expect(module.configLabels.geminiModel).toBe('gemini model');
 
     // the page builds a list for that key and a plain field for the others
     const fields = configFields(
@@ -2985,6 +3253,53 @@ describe('slips.prepare and slips.run', () => {
     expect(
       (await slipsGet(a.caller, { id: 'bookmark' })).record.config.thinking,
     ).toBe('default');
+    // the model is a list too
+    expect(
+      (
+        await slipsSaveConfig(a.caller, {
+          id: 'bookmark',
+          config: { geminiModel: 'gemini-3.1-flash-lite' },
+        })
+      ).record.config.geminiModel,
+    ).toBe('gemini-3.1-flash-lite');
+    await expect(
+      slipsSaveConfig(a.caller, {
+        id: 'bookmark',
+        config: { geminiModel: 'gemini-9-ultra' },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    // a value from before the list (several models) stays when the owner
+    // saves other settings, is offered on the page, and is still tried in
+    // order; once another is picked it cannot be typed back
+    const record2 = await getPlugin(a.id, 'bookmark');
+    record2.config.geminiModel = 'gemini-strong, gemini-quick';
+    const { upsertPlugin } = await import('@/lib/plugin-registry.js');
+    await upsertPlugin(record2, { create: false });
+    const kept = await slipsSaveConfig(a.caller, {
+      id: 'bookmark',
+      config: {
+        geminiModel: 'gemini-strong, gemini-quick',
+        title: 'Dune',
+      },
+    });
+    expect(kept.record.config).toMatchObject({
+      geminiModel: 'gemini-strong, gemini-quick',
+      title: 'Dune',
+    });
+    expect(
+      configFields(
+        kept.record.config,
+        kept.module.configLabels,
+        kept.module.configOptions,
+      ).find((f) => f.key === 'geminiModel'),
+    ).toMatchObject({
+      value: 'gemini-strong, gemini-quick',
+      options: expect.arrayContaining(['gemini-4-hydrogen']),
+    });
+    llm();
+    await slipsPrepare(a.caller, { id: 'bookmark' });
+    expect(calls('write')[0].model).toBe('gemini-strong');
+
     // a module with no fixed values offers none
     expect(
       (await slipsGet(a.caller, { id: 'morning-brief' })).module.configOptions,

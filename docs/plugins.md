@@ -188,7 +188,7 @@ Generate to start again.
 | title | `title` | The title of the book. Generate fails without it |
 | author | `author` | The author of the book |
 | direction | `direction` | What you want of the piece, in your words |
-| gemini models | `geminiModel` | The Gemini models that can make the piece, with the best model first and a comma between them. The default is `gemini-4-hydrogen, gemini-3.6-flash` |
+| gemini model | `geminiModel` | The Gemini model that makes the piece. Select it from the list. The default is `gemini-4-hydrogen`. The models below it in the list are cheaper |
 | designer thinking | `thinking` | How much the designer thinks before it answers. Select `low`, `medium`, `high` or `default` from the list. The default is `medium`. More thinking costs more. With `default`, the plugin does not tell Gemini how much to think |
 
 ### How Generate works
@@ -275,10 +275,20 @@ of the version that the preview shows. It does not make a new piece.
 
 For a different idea, select Generate. Refine does not replace the idea.
 
-One Refine is one call to Gemini. If the new program does not run, the
-designer gets the fault and tries one more time. That is a second call.
-If the second program also fails, the status line tells you the cause and
-the preview does not change.
+The plugin compares the new picture with the picture before it. If the
+two are the same, or so near that you cannot see the difference, the
+designer gets that fault and tries one more time. The same occurs when the
+new program does not run. If the second program also fails, the status
+line tells you the cause and the preview does not change.
+
+When the Refine is done, the status line tells you how much of the
+picture changed ("Refined the artwork: 12% of it changed."). Then the art
+director looks at the new version and says what is weak in it. That
+sentence comes on the status line and below the versions. If the art
+director does not answer, the new version stays.
+
+One Refine is two calls to Gemini: the designer and the art director. It
+is three calls when the designer must try one more time.
 
 The plugin keeps six refinements and six heads for each Generate. When
 there are more, the oldest one that is not shown goes.
@@ -305,9 +315,9 @@ the plate lists two sentences for each artwork:
 - Art director: what the art director said about the artwork.
 
 Thus you can see how an artwork is related to the book, and why the art
-director chose it, kept it or did not use it. A refinement has no
-sentence from the art director, because the art director did not see it.
-A head has no sentences.
+director chose it, kept it or did not use it. A refinement and a head that you refined have the sentence that the art
+director said after the Refine. A head that a Generate made has no
+sentence.
 
 Select a version to show it. The heads are a set of their own: you
 select the artwork and the head separately, and each one stays when you
@@ -353,21 +363,30 @@ that sentence with the next request.
 
 ### Models and cost
 
-For each call, the plugin uses the first model in the setting that the key
-can use. If Gemini refuses a model (an unknown name, no access or no
-quota), the plugin does not use that model again in the same Generate. If
-Gemini refuses all the models, the plugin uses `GEMINI_MODEL`. The status
-line then names the model that made the piece.
+The plugin uses the model of the "gemini model" setting. If Gemini refuses
+that model (an unknown name, no access or no quota), the plugin uses
+`GEMINI_MODEL` for the rest of the Generate. The status line then names
+the model that made the piece.
 
-- A key on the free tier can use `gemini-4-hydrogen` and
-  `gemini-3.6-flash`, with a limited number of requests each day. A
-  Generate uses five to ten of them, and a Refine uses one or two. Google
-  AI Studio shows the limits of your key.
-- On a paid tier, `gemini-4-hydrogen` costs 1.50 US dollars for a million
-  input tokens and 7.50 for a million output tokens.
-- An account that already has the Bookmark slip keeps its own setting. To
-  use a different model, put its name first in the setting and select
-  Save.
+The list has these models. The prices are from Google, in US dollars for
+a million tokens, in December 2026:
+
+| Model | Input | Output and thinking |
+|---|---|---|
+| `gemini-4-hydrogen` | 1.50 | 7.50 |
+| `gemini-3.8-flash` | 0.75 | 3.75 |
+| `gemini-3.6-flash` | 0.75 | 3.75 |
+| `gemini-3.1-flash-lite` | 0.25 | 1.50 |
+
+Google gives higher prices for the two Flash models from January 2027. A
+value that was saved before there was a list stays until you select a
+different model.
+
+- A key on the free tier can use these models, with a limited number of
+  requests each day. A Generate uses five to ten of them, and a Refine
+  uses two or three. Google AI Studio shows the limits of your key.
+- A key on a paid tier pays for each token.
+- An account that already has the Bookmark slip keeps its own setting.
 
 Gemini thinks before it answers, and Google bills the thinking as output.
 Thinking is the largest part of the cost. So the plugin tells Gemini how

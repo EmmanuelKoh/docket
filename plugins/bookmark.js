@@ -51,8 +51,9 @@
 // Refine (slips.prepare with a request) is the owner's own round: a small
 // step on the artwork or the head on show, to what the art director said
 // of it and to the owner's note when there is one. The idea stays. The
-// result is one more version, put on show. It is one call, and two when
-// the program has to be mended.
+// result is one more version, put on show. Then the art director says
+// what is weak in it. That is two calls, and three when the program has
+// to be mended.
 //
 // The route that runs this has 60 seconds and an LLM call may take 45 of
 // them, so each request does one stage (slips.prepare's `more` has the
@@ -72,13 +73,11 @@
 //   title        the book's title
 //   author       its author (optional)
 //   direction    what you want of the piece, in your words (optional)
-//   geminiModel  the models that may design, best first, with commas
-//                between. This job needs judgement, so the list starts
-//                with the strongest Gemini. A model the key cannot use (no
-//                such model, no access, no quota left) is passed over for
-//                the next, and the account's default model comes last. A
-//                free key can use both models of the default list, with
-//                a small daily quota, so a Generate is at most ten calls.
+//   geminiModel  the model that designs, chosen from a list. A model the
+//                key cannot use (no such model, no access, no quota left)
+//                is passed over for the account's default model. A value
+//                saved before there was a list may name several models,
+//                with commas between: they are tried in order.
 //   thinking     how much the designer thinks before it answers: low,
 //                medium or high. Thinking is billed as output and is most
 //                of what a Generate costs. The art director and the head
@@ -102,12 +101,17 @@ export const meta = {
 
 export const defaults = {
   enabled: true,
-  config: { title: '', author: '', direction: '', geminiModel: 'gemini-4-hydrogen, gemini-3.6-flash', thinking: 'medium' },
+  config: { title: '', author: '', direction: '', geminiModel: 'gemini-4-hydrogen', thinking: 'medium' },
 };
 
-export const configLabels = { geminiModel: 'gemini models', thinking: 'designer thinking' };
-// A setting with a fixed set of values: the slip's page offers them as a list.
-export const configOptions = { thinking: ['low', 'medium', 'high', 'default'] };
+export const configLabels = { geminiModel: 'gemini model', thinking: 'designer thinking' };
+// Settings with a fixed set of values: the slip's page offers them as a
+// list. The models are the Gemini models that take a picture and a
+// thinking level, the strongest first and the cheapest last.
+export const configOptions = {
+  geminiModel: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'],
+  thinking: ['low', 'medium', 'high', 'default'],
+};
 
 // Not plain "Bookmark": an owner may already have a template of that name,
 // and a slip prints with whatever stored template carries its name.
@@ -308,6 +312,18 @@ only filled in, and whether a reader would keep it. Refuse the polite pattern,
 the stock image, clip art, the diagram, and anything that could serve any book.
 Do not praise. Say what is weak.`;
 
+// The art director's brief for a head. It never judged heads in a
+// Generate; it reviews one after the owner's Refine.
+const HEAD_DIRECTOR = `You are the art director for a series of bookmarks, one for each book. You
+judge the head of a bookmark: a strip 31 mm wide and 7 mm tall at the top of
+each face, which is all that shows while the book is closed. The piece of
+artwork lies under it, below the title.
+
+Ask whether the head is a picture in its own right, which a person can make
+out on the closed book, and whether it answers the piece. Refuse an icon, a
+strip of texture, and a slice left over from the piece. Do not praise. Say
+what is weak.`;
+
 // ---- what the LLM returns ----
 
 const PROGRAM = 'The whole program: JavaScript statements, with no fences around them.';
@@ -331,6 +347,10 @@ const Revision = z.object({
 const HeadProgram = z.object({
   runs: z.boolean().describe("True when the head is the piece running on: the program is the piece's own, in the piece's frame. False when the head is a picture of its own, drawn on its strip."),
   program: z.string().describe(PROGRAM),
+});
+// What the art director says of one version that the owner had refined.
+const Review = z.object({
+  review: z.string().describe('One or two plain sentences on the last picture: what is weak in it, and whether it is better than what it replaces. No praise.'),
 });
 const Verdict = z.object({
   reviews: z.array(z.string()).describe('One plain sentence on each picture, in the order given: what is weak in it. No praise.'),
@@ -539,7 +559,7 @@ const drawn = v => Boolean(v.bits);
 const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
 const stored = v => (isHead(v)
-  ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}) }
+  ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}), ...(v.review ? { review: v.review } : {}) }
   : { id: v.id, word: v.word, idea: v.idea, ...(v.source ? { source: v.source } : {}), program: v.program, bits: v.bits, ...(v.review ? { review: v.review } : {}) });
 
 // One LLM call, by the first of the slip's models the provider lets this
@@ -700,6 +720,9 @@ function apart(a, b) {
 // sheet by itself moves a few dots (the worst of sixty trial programs was
 // 3% apart); a program that draws something else is far past this.
 const RUNS_APART = 0.15;
+// A refinement that moves less of the ink than this cannot be seen at the
+// bookmark's size: it is the same picture.
+const UNSEEN = 0.02;
 const headRows = sheet => sheet.slice(0, FACE.wide * HEAD_H);
 
 // Draw a head and measure it, as attempt does for a piece. A head that is
@@ -812,7 +835,7 @@ function headRequest(set, piece, { old, foreign, note, repair } = {}) {
         : old && foreign
           ? 'Make the head for this piece, as a finished program. Keep from the present head only what still answers the piece.'
           : old
-            ? 'Refine the head to answer that. This is a small step, not a new head: keep what it shows and how it sits in its strip, and leave every part of the program that is not concerned as it is. Return the whole program.'
+            ? 'Refine the head to answer that. This is a small step, not a new head: keep what it shows and how it sits in its strip, and leave every part of the program that is not concerned as it is. The change itself must be plain to see at the real size. Return the whole program.'
             : 'Make the head for this piece, as a finished program.',
     ].filter(Boolean).join('\n\n'),
   };
@@ -844,7 +867,40 @@ function refineRequest(set, piece, { note, change, repair } = {}) {
       note || said ? '' : 'No one has said what to change. Look at the picture as an art director would: at its real size, without its explanation. Decide the one thing that is weakest in it.',
       repair
         ? `You answered with the program below, and it could not be used: ${repair.failed}\n\n${repair.program}\n\nMend it. Return the whole program.`
-        : `Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. ${note ? (said ? 'Answer the reader first, and the art director where the two agree.' : 'Answer the reader.') : said ? 'Answer the art director.' : 'Mend that one thing.'} Return the whole program.`,
+        : `Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. The change itself must be plain to see at the bookmark's real size. ${note ? (said ? 'Answer the reader first, and the art director where the two agree.' : 'Answer the reader.') : said ? 'Answer the art director.' : 'Mend that one thing.'} Return the whole program.`,
+    ].filter(Boolean).join('\n\n'),
+  };
+}
+
+// What the art director is asked after a Refine: to look at the new
+// version beside what it replaces (a piece), or over the piece it heads
+// (a head), and say what is weak in it. `before` is the version that was
+// refined, when there was one.
+function reviewRequest(set, { head, piece, version, before, note }) {
+  const asked = note ? ` It was made to answer this request of the reader: ${note}` : '';
+  if (head) {
+    return {
+      schema: Review,
+      thinking: set.least,
+      images: [picture(piece), picture(version)],
+      prompt: [
+        HEAD_DIRECTOR,
+        bookLine(set),
+        `Two pictures follow. The first is the piece, its field at two pixels to a dot. The word printed with it is ${piece.word}. The second is the head, at four pixels to a dot. ${before ? 'It is a refinement of the head that was there.' : 'It is new.'}${asked}`,
+        cannotPrint(version),
+        'Say what is weak in the head.',
+      ].filter(Boolean).join('\n\n'),
+    };
+  }
+  return {
+    schema: Review,
+    thinking: set.least,
+    images: [picture(before), picture(version)],
+    prompt: [
+      DIRECTOR, OBJECT, JUDGMENT, MATERIAL, bookLine(set),
+      `Two pictures follow, each the field at two pixels to a dot. Picture 1 is the piece as it was. Picture 2 is a refinement of it.${asked} The word printed with both is ${version.word}.`,
+      cannotPrint(version) ? `Picture 2: ${cannotPrint(version)}` : '',
+      'Say what is weak in picture 2, and whether it is better than picture 1.',
     ].filter(Boolean).join('\n\n'),
   };
 }
@@ -1234,7 +1290,19 @@ async function refine({ config, state, ctx, request }) {
 
   if (!j.added && j.program && Date.now() - started <= DRAW_BY_MS) {
     const made = head ? await attemptHead({ program: j.program, runs: j.runs }, piece, cur) : await attempt(j.program, ART_H);
-    const fault = made.failed ?? (old && j.program === old.program && Boolean(j.runs) === Boolean(old.runs) ? 'It is the same program as before.' : '');
+    // How far the new picture is from the one it refines. A program can
+    // change and draw the same dots: that is not a refinement, whatever
+    // its text says, and the owner must not be told that it is one.
+    const moved = made.bits && old && !foreign ? apart(unpack(made.bits, head ? HEAD_H : ART_H), dotsOf(old)) : 1;
+    const fault = made.failed ?? (!old || foreign
+      ? ''
+      : j.program === old.program && Boolean(j.runs) === Boolean(old.runs)
+        ? 'It is the same program as before.'
+        : moved === 0
+          ? `It draws the same ${what} as before, dot for dot. Make the change, and make it plain to see at the real size.`
+          : moved < UNSEEN
+            ? `It draws almost the same ${what} as before: ${(moved * 100).toFixed(1)}% of the ink is in another place, which no one will see. Make the change plain to see at the real size.`
+            : '');
     ctx.log(`refine ${what}: ${fault || 'drew'}`);
     if (fault && j.repair) throw new Error(`The ${what} was not ${old ? 'refined' : 'made'}: ${fault}`);
     if (fault) { // back to the designer once, with the fault
@@ -1247,20 +1315,49 @@ async function refine({ config, state, ctx, request }) {
       const id = `${letter}${1 + Math.max(0, ...list.filter(v => v.id[0] === letter).map(v => Number(v.id.slice(1)) || 0))}`;
       list.push(head ? { id, for: piece.id, program: j.program, bits: made.bits, ...(j.runs ? { runs: true } : {}) } : { id, ...carried(null, piece), program: j.program, bits: made.bits });
       const ref = `${on.art.run.run}.${id}`;
+      // for the art director: the new version and the one it replaces
+      j.made = ref;
+      j.from = old && !foreign ? (head ? on.head.ref : on.art.ref) : '';
       if (head) cur.head = ref;
       else cur.shown = ref;
       // Only so many stay: the oldest that is not on show goes.
       const kind = list.filter(v => v.id[0] === letter);
       if (kind.length > KEEP_MADE) list.splice(list.indexOf(kind.find(v => v.id !== id)), 1);
-      j.added = `${old ? 'Refined' : 'Made'} the ${what}. See the preview.${made.problems.length ? ` It may print badly: ${made.problems.join(' ')}` : ''}`;
+      j.added = `${old && !foreign ? `Refined the ${what}: ${Math.max(1, Math.round(moved * 100))}% of it changed` : `Made the ${what}`}. See the preview.${made.problems.length ? ` It may print badly: ${made.problems.join(' ')}` : ''}`;
     }
   }
 
   let data;
   let note = j.slow ? 'Gemini was slow. Trying again with less thinking.' : j.repair && !j.program ? `The ${what} did not draw. Mending it.` : 'Drawing.';
-  if (j.added && Date.now() - started <= DRAW_BY_MS) {
+  // The new version goes on show as soon as it is drawn. Then the art
+  // director looks at it, in a request of its own when the designer's
+  // call left no time. A review that fails loses nothing but its sentence.
+  if (j.added && !j.shown && Date.now() - started <= DRAW_BY_MS) {
     data = await dataOf(cur, ctx.log);
-    note = `${j.added}${j.out?.length ? ` Made by ${j.by || 'the default model'}: ${j.out.join(' and ')} did not answer.` : ''}${wayLine(j)}${usedLine(j.spent)}`;
+    j.shown = true;
+  }
+  if (j.shown && !j.reviewed && Date.now() - started < CALL_BY_MS) {
+    const find = (ref, list) => {
+      const [r, id] = String(ref).split('.');
+      return runsOf(cur).find(x => String(x.run) === r)?.[list].find(v => v.id === id);
+    };
+    const version = find(j.made, head ? 'heads' : 'pieces');
+    const before = j.from ? find(j.from, head ? 'heads' : 'pieces') : undefined;
+    try {
+      if (!version || (!head && !before)) throw new Error('the version is not there');
+      const reply = await ask({ ctx, set, cur: j }, reviewRequest(set, { head, piece: onShow(cur).art.version, version, before, note: j.note }));
+      j.said = text(reply?.review, 300);
+      if (j.said) version.review = j.said;
+    } catch (err) {
+      ctx.log(`! the review failed: ${err.message}`);
+      j.unsaid = err.message.slice(0, 160);
+    }
+    j.reviewed = true;
+  }
+  if (j.shown) note = `${j.added} Asking the art director.`;
+  if (j.shown && j.reviewed) {
+    const review = j.said ? ` Art director: ${j.said}` : j.unsaid ? ` The art director did not answer: ${j.unsaid}` : '';
+    note = `${j.added}${review}${j.out?.length ? ` Made by ${j.by || 'the default model'}: ${j.out.join(' and ')} did not answer.` : ''}${wayLine(j)}${usedLine(j.spent)}`;
     delete cur.job;
   }
   return { state: { ...state, current: cur }, ...(data ? { data } : {}), more: Boolean(cur.job), note };
@@ -1309,6 +1406,7 @@ export function choices({ state }) {
       id: `${r.run}.${h.id}`,
       label: labelOf(h.id),
       status: h.runs ? 'Runs on' : '',
+      ...(h.review ? { remarks: [`Art director: ${h.review}`] } : {}),
       image: toPng(dotsOf(h)),
       height: HEAD_H,
       shown: `${r.run}.${h.id}` === on.head?.ref,
