@@ -33,6 +33,7 @@
 // What it makes goes to data/bookmark-eval/<time>-<label>/, which git
 // ignores: sheet.png, one versions sheet per book, run.json and log.txt.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
@@ -109,7 +110,7 @@ function promptHidden(question) {
 
 if (args.includes('--key-file')) {
   const named = args[args.indexOf('--key-file') + 1];
-  const file = named && !named.startsWith('--') ? named : path.join(process.env.HOME ?? '', '.config/docket/gemini-free-key');
+  const file = named && !named.startsWith('--') ? named : path.join(os.homedir(), '.config/docket/gemini-free-key');
   let key = '';
   try {
     key = fs.readFileSync(file, 'utf8').trim();
