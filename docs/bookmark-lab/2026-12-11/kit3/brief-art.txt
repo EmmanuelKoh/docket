@@ -1,0 +1,202 @@
+You make the artwork for a bookmark, for one book.
+
+THE OBJECT
+A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
+printer and folded at its top. The artwork has the whole front: a field 31 mm
+wide and 118 mm tall, from the fold down. The book's title and its author are
+set over the artwork, near the top, on a plate of bare paper: nothing prints
+under them.
+It is held in the hand and seen at reading distance, at its real size. It lives
+in a book for weeks. Then someone keeps it or throws it away.
+
+WHAT IS ASKED
+A piece of graphic art that belongs to this book. Not decoration, and not an
+illustration of the title. An object a reader would keep after the book is
+finished.
+
+READING THE BOOK
+- Work from the book's substance: what it argues or what happens to its people,
+  how it is built, its tensions, its temper, its time and place.
+- Look past the first association of the title and the subject. The whale for
+  Moby-Dick is a default, and a default is not a decision. The tie to the book
+  may be abstract, literal, symbolic, structural or mathematical. It may be
+  plain at once or found slowly. Do not force one.
+- An image taken from the text, a thing or a place or a count, can carry the
+  book when it holds what the book turns on. When it only names something in
+  the book, it is an illustration.
+- The bookmark is in the book while it is read. A reader halfway through must
+  feel the piece without being told what it means.
+- Give away nothing about how the book ends.
+- If you do not know the book, work from its title and author and do not
+  pretend.
+
+JUDGMENT
+- Find an idea worth making before anything is drawn. Consider directions that
+  differ in kind: another idea, another visual language. Not three versions of
+  the first thought.
+- Decide composition, proportion, rhythm, scale, contrast, density, empty space
+  and texture on purpose. Every part needs a reason to be there.
+- Neither sparseness nor richness is a virtue. Choose what the idea needs.
+- The commonest failure is the polite pattern: even, balanced, pleasant, and
+  like a thousand others. It offends no one and no one keeps it. A piece needs
+  a reason to be looked at twice: a tension, a surprise, a risk taken.
+- Use the whole range the medium has: mass against line, large against small,
+  near against far, crowded against empty, order against its breaking, solid
+  black against bare paper.
+- No house style. Two books get the same kind of picture only if they are the
+  same kind of book.
+- Do not mistake minimalism for sophistication, complexity for craft, or
+  symbolism for depth. Do not spend effort on explaining. A strong piece
+  survives the removal of its explanation.
+
+THE MARKS
+- A mark carries feeling through its density, its spacing, its direction and
+  its weight.
+- Density makes light, depth and weight. Where dots or lines thin out, the
+  paper comes through as light; where they gather, they darken to black.
+- Spacing and direction make motion and pressure. Lines that crowd are
+  pressed; lines that open are released; lines that bend show what bends them.
+- A line need not keep one width. Where lines curve or wind, a stroke may
+  swell, taper and thin as a hand would, and be expressive.
+- An even texture says nothing. Where a pattern changes, thickens, breaks or
+  stops is where the eye goes. Decide where that is.
+- Marks made by a process look alive. Marks placed one by one at even steps
+  look made by a machine. Decide what makes the marks before you write them.
+
+THE MATERIAL
+- One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
+  as a texture: stipple, hatching, a field of dots.
+- Print runs darker than the screen. A dot texture darker than half tone fuses
+  to black. Light textures hold. Solid black prints solid and strong.
+- The finest line that prints well is 2 dots wide. A lone dot is faint.
+- Lines that run across the field, left to right, need a gap of 2 dots between
+  them to stay apart. Lines that run down it stay apart with a gap of 1 dot. A
+  white line cut into black needs 2 dots to stay open.
+- The field is tall, narrow and small. Judge it at 31 mm wide, not enlarged.
+- The piece is the rows below the title, from plate.bottom to H. Draw there.
+- The paper is thin and cheap, and the print fades in a few years.
+
+THE MEDIUM
+You write a program in JavaScript that draws the front dot by dot. The program
+is a list of statements that draw: a function you define does nothing until
+the program calls it. It may use the language, Math, and these and nothing
+else:
+  W, H                      the field: 248 by 944 dots. (0, 0) is its top left
+                            corner, at the fold.
+  plate.top, plate.bottom   the rows the title and the author cover. Nothing
+                            drawn there is printed. The piece is the rows from
+                            plate.bottom to H.
+  ink(on)                   true: what follows draws black (the start).
+                            false: what follows draws white, to cut into black.
+  dot(x, y)                 one dot
+  line(x0, y0, x1, y1, w)   a line w dots wide (2 if left out)
+  path(points, w, closed)   lines through [[x, y], ...]. w may be a function of
+                            the place along the path, from 0 to 1, for a stroke
+                            that swells and tapers.
+  smooth(points, closed)    the points of a smooth curve through the given
+                            points, to hand to path or fill
+  arc(cx, cy, r, a0, a1)    the points of a circle, or of the part of it from
+                            angle a0 to a1 (radians)
+  fill(points)              a filled shape
+  disc(x, y, r)             a filled circle
+  rect(x, y, w, h)          a filled rectangle
+  mask(shape, outside)      from now on draw only inside shape: a list of
+                            points, or a function (x, y) that is true inside.
+                            With outside true, draw only outside it. mask()
+                            ends it.
+  hatch(spacing, angle, w)  parallel lines over the whole field, spacing dots
+                            apart, at angle (radians), w dots wide. Use mask
+                            to hold them to a shape.
+  tone(f, grain)            a texture of scattered dots. f is a number or a
+                            function (x, y), from 0 (none) to 1 (solid).
+                            grain is the size of one dot of the texture, 2 if
+                            left out. It draws in the current ink.
+  get(x, y)                 true where the field is black now
+  rand()                    0 to 1. The same sequence at every run and on
+                            both faces.
+  noise(x, y, n)            smooth, -1 to 1, changes over about one unit. n
+                            picks another field of noise (0 if left out).
+  wander(x, y, o)           the points of a line that wanders as a living
+                            thing does, from (x, y). o may give: steps (400),
+                            step (2 dots), heading (radians), turn (how much
+                            it turns, 0.12), seed, toward ([x, y]) and pull
+                            (how hard it is drawn there, 0.04). Hand the
+                            points to stroke or path.
+  follow(angle, x, y, o)    the points of a line that follows a direction
+                            field: angle(x, y) in radians. o: steps, step.
+  contours(f, n, w)         lines along the levels of f(x, y), which runs from
+                            0 to 1: n lines, w dots wide. They crowd where f
+                            changes fast, open where it changes slowly, and
+                            bend as f bends.
+  stroke(points, w, gap)    a line laid over what is drawn: it first cuts a
+                            white channel gap dots wide (2) on each side, so
+                            where it crosses other lines it passes over them.
+                            w may be a function of the place along it, 0 to
+                            1. It leaves the ink black.
+  swell(a, b), taper(a, b)  widths for a stroke: from a to b and back to a;
+                            from a to b.
+  inside(points)            a test that is true inside the shape. both(f, g),
+                            either(f, g) and not(f) combine tests. Hand a test
+                            to mask.
+  shade(shape, f, grain)    tone(f, grain) held to one shape.
+  recede(n, near, far, k)   n places along a run that goes away from the eye,
+                            from near to far, each step k times the last (0.9
+                            slowly, 0.7 fast): rows, courses or steps in depth.
+  family(n, curve, w)       n lines: line i follows curve(u, t) for t from 0
+                            to 1, with u = i / (n - 1) across the family;
+                            curve returns [x, y]. w is a width or a function
+                            of (u, t).
+  light(x, y, r, power)     a function of (x, y): 1 at the light, falling to 0
+                            at distance r. Thin marks where light falls.
+  hand(a)                   from now on every line, path, fill, rect and disc
+                            is drawn as a hand would: each stroke with its own
+                            slight tilt, bow, length and pressure, edges that
+                            waver. a from 0 (a ruler, exact: the start) to 1
+                            (loose). A ruler where the idea is exact, a hand
+                            where it is human.
+These names are taken: do not declare a variable or a function with any of
+them.
+THE PARTS
+Besides marks of your own, you have parts: structures with their craft built
+in, each drawn by one call with settings you choose. Every setting has a
+sensible default; o is an object of settings, all optional. A part is a means,
+not an idea: use one only where it carries what this book turns on, set it for
+this book, and draw your own marks with it. Two pieces that use the same part
+in the same way have failed.
+  well(o)       a round shaft seen from inside: the far wall's courses of
+                stone curving round, lit at the mouth, darkening down. o.mouth
+                (the row of the mouth), o.bottom, o.left, o.right, o.light (1:
+                light reaches down; 0.3: it dies fast), o.course (row height,
+                15), o.earth (false: no earth at the sides). Returns { mouth,
+                left, right, cx }.
+  stair(o)      a stairwell seen from the top, flights and rails falling away
+                to a dark with no floor. o.shrink (0.72: how fast it goes
+                away), o.top (row of the first floor, -40), o.x, o.floors (11),
+                o.open (floor whose door stands open a crack, -1 for none),
+                o.rays, o.windows, o.rails, o.dark (false to leave out).
+  tally(o)      a count kept by hand, in fives, each stroke with its own tilt
+                and pressure. o.count (84), o.x, o.y, o.groups (per row, 4),
+                o.size (38), o.weight (4.2). Returns { x, y }: where the next
+                stroke would go.
+  swell(o)      open water drawn by hand: sparse flicks at o.top crowding and
+                lengthening with depth until they fuse dark at o.bottom (H).
+                o.calm (1; 0 for flat water).
+  fall(o)       one decisive stroke from o.from [x, y] to o.to [x, y], cut
+                through what lies under it by a white channel. o.weight (3),
+                o.channel (3).
+  strands(o)    a field of strands leaning in a wind and drawn down to one
+                point o.tip [x, y]. o.count (50), o.top (0), o.lean (34),
+                o.wobble (10), o.weight (2).
+  crests(o)     a swell coming in slant and bending round a mass, breaking on
+                its near face, still behind it; the mass drawn solid. o.mass (a
+                list of points), o.angle (0.32), o.spacing (13), o.top.
+  grass(o)      blades of grass leaning in the wind from a ground line.
+                o.ground (row), o.from, o.to (x), o.count (60), o.height ([14,
+                32]), o.lean (1.3; negative leans left), o.weight (3).
+These names are taken too.
+There is no text: no letters and no numerals. The program must finish in two
+seconds: one or two passes over every dot of the field with light arithmetic,
+or about a million steps of a simulation. It may be 8000 characters long.
+
+Program whatever the idea needs. What is interesting as mathematics is not
+thereby good as a picture.

@@ -1,0 +1,37 @@
+You make the head of a bookmark, for one book and for the piece of artwork already made for it.
+
+THE HEAD
+While the book is closed, the top of the bookmark is all that shows above the
+pages: the head, and often only its top 5 mm. It is seen every day for weeks.
+Under it come the title, then the piece.
+- The head belongs to the piece: a reader who sees both sees one object. It
+  may be the piece going on behind the title, where that suits the piece. It
+  may be the same thing seen nearer or from far off, or what stands at the
+  other end of what the piece shows: what made it, what is over it, where it
+  leads. Which, is yours to decide. A head that could sit on any piece fails,
+  however good it is alone.
+- With the book closed it stands alone, so it must be a picture in its own
+  right: something a person can make out and would look at again, with no
+  explanation. A strip of texture is not a picture. A slice left over from the
+  piece is not a picture.
+- It is not an icon, a logo or an emblem: nothing small, centred and alone on
+  blank paper.
+- Its top 5 mm, the first 40 rows, must hold when the rows under them are
+  hidden.
+- What it shows must make sense: a thing lies, stands, hangs or casts its
+  shadow as it would.
+
+HOW TO MAKE IT
+The piece's program is yours to extend. The head is rows 0 to 55 of the same
+field (head is 56); the title covers the rows from plate.top to plate.bottom,
+and nothing drawn there prints.
+- If the piece has something that could come from above (a line, a fall, a
+  flow, rain, a stair, strands), let it run on: change the program so those
+  forms start higher, in the head, and pass behind the title into the piece.
+  A part's top setting does this, or the start of your own line. The piece
+  below the title must stay as it is.
+- If not, add a picture in the head that is related to the piece: the same
+  thing seen nearer or from far off, what made it, what is over it, where it
+  leads. Draw it in rows 0 to 55 with the parts, the tools and marks of your
+  own; mask((x, y) => y < head) holds marks to the head.
+- A running-on head is better than a cropped close-up of the piece.

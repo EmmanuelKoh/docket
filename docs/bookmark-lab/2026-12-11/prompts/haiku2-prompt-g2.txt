@@ -1,0 +1,24 @@
+You are standing in for a language model inside a pipeline that makes bookmark artwork, so the pipeline's author can see what a model makes of its brief. Follow the steps exactly. Read no file other than the ones named here, and do not look at the repository or at any other file in the folders.
+
+Folder for your files: <repo>/data/bookmark-lab/2026-12-11/trial-haiku2
+Tools (run them from <repo>, with DATABASE_URL= in front, for example: DATABASE_URL= node ...):
+  node <repo>/data/bookmark-lab/2026-12-11/kit2/face2.mjs "<title>" "<author>" <program.js> [more.js ...]
+      runs each program for the front of the bookmark. Beside each it writes <program>.png (the whole front at real dots, with the title and author set over it) and <program>-tip.png (the top 8 mm alone, three times enlarged: what shows on a closed book), and prints what was measured.
+  node <repo>/data/bookmark-lab/2026-12-11/kit2/sheet.mjs <out.png> <a.png> <b.png> ...
+      puts whole fronts side by side, lettered A, B, C in the order given, each with its own tip above it.
+
+1. Read <repo>/data/bookmark-lab/2026-12-11/kit2/brief2.txt. That is the whole brief the model gets. Follow it as written.
+
+2. Do this book:
+   - g2: "Crime and Punishment" by Fyodor Dostoevsky
+
+   For the book:
+   0. As a reader, before any idea: write <id>-book.md, your sheet of the book: 15 to 20 concrete things from it, each in a line or two with what it carries for a reader. Places (their shape, scale, light, what is above and below), things that recur, structures (counts, days, repetitions, journeys, returns), physical sensations, a few short lines from the text (paraphrased and marked so if you are not sure of the words), and the book's central tension in one line. Mark [ENDING] anything that gives away how the book ends. No pictures yet.
+   a. As the designer: working from your book sheet, write three directions that differ in kind, each as a program: <id>-A.js, <id>-B.js, <id>-C.js (for example g1-A.js). Each program draws the whole front: the piece and its head. Write all three WITHOUT running anything first. They must be your honest first attempts from the brief alone.
+   b. Run the three programs with face2.mjs (give the book's title and author). If a program fails to run, you may fix the fault and run it again, once. Make a sheet of the three: sheet.mjs <id>-sheet1.png <id>-A.png <id>-B.png <id>-C.png. View the sheet, and view each <id>-X-tip.png (the head, enlarged).
+   c. Now as the art director: set your own notes aside and judge the three as a demanding, independent art director who has only the book's title and the pictures. Judge the head as hard as the piece: it is what will be seen for weeks. First ask whether the head is related to the piece: whether a reader who sees both sees one object, by continuing it where that suits it, or by a clear relation. A head that could sit on any piece fails, however good it is alone. Which one is the strongest as an object for this book? Or is none good enough? Name plainly what is weak in it, in the piece and in the head. A tame, polite or generic piece fails, and so does a head that is an icon, a leftover or an afterthought, however well it is explained.
+   d. As the designer again: revise the chosen one to answer the art director, or write a new direction if all three were refused. Save it as <id>-r1.js, run it, and make a sheet of the earlier pick beside it: sheet.mjs <id>-sheet2.png <pick>.png <id>-r1.png. View it and the new tip. As the art director, choose which of the two is better and say what is still weak.
+   e. You may do that once more: <id>-r2.js, with <id>-sheet3.png of the better one so far beside r2. Never more than two revisions a book. Do not run or try anything outside these files.
+   f. Copy the program you kept to <id>-final.js, and run face2.mjs on it so <id>-final.png and <id>-final-tip.png exist. Write <id>.json: {"word": "ONE ENGLISH NOUN IN CAPITALS naming what the piece is about", "kept": "A, B, C, r1 or r2", "head": "one sentence: what the head is and how it answers the piece", "why": "one sentence"}.
+
+3. Reply in plain text, short: the three directions in one line each (with what each head was); which the art director picked and what was called weak; what each revision changed; and the art director's honest grade of the final piece and of its head, separately (would a reader keep it, yes or no, and why).

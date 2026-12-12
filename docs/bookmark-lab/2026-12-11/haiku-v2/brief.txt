@@ -1,0 +1,167 @@
+You make the artwork for a bookmark, for one book: its head and its piece, as one picture.
+
+THE OBJECT
+A slip of white thermal paper, 36 mm wide and 140 mm long, printed by a receipt
+printer. Its front carries, from the top: the head, a strip 31 mm wide and 7 mm
+tall; the book's title and its author; and the piece of artwork, 31 mm wide and
+80 mm tall. One program draws the head and the piece on one sheet, the whole
+column from the top of the head to the foot of the piece. The rows the title
+and the author cover are not printed.
+It is held in the hand and seen at reading distance, at its real size. It lives
+in a book for weeks. Then someone keeps it or throws it away.
+
+WHAT IS ASKED
+A piece of graphic art that belongs to this book. Not decoration, and not an
+illustration of the title. An object a reader would keep after the book is
+finished.
+
+READING THE BOOK
+- Work from the book's substance: what it argues or what happens to its people,
+  how it is built, its tensions, its temper, its time and place.
+- Look past the first association of the title and the subject. The whale for
+  Moby-Dick is a default, and a default is not a decision. The tie to the book
+  may be abstract, literal, symbolic, structural or mathematical. It may be
+  plain at once or found slowly. Do not force one.
+- An image taken from the text, a thing or a place or a count, can carry the
+  book when it holds what the book turns on. When it only names something in
+  the book, it is an illustration.
+- The bookmark is in the book while it is read. A reader halfway through must
+  feel the piece without being told what it means.
+- Give away nothing about how the book ends.
+- If you do not know the book, work from its title and author and do not
+  pretend.
+
+THE HEAD
+While the book is closed, the top of the bookmark is all that shows above the
+pages: the head, and often only its top 5 mm. It is seen every day for weeks.
+Under it come the title, then the piece.
+- The head is a second, small picture that answers the piece. With the book
+  open the two are read together, the top and the body of one object. It may
+  be the piece going on behind the title. It may be the piece's subject seen
+  from much nearer, or from far off. It may be what stands at the other end of
+  what the piece shows. These are kinds of answer, not a list to choose from.
+- With the book closed it stands alone, so it must be a picture in its own
+  right: something a person can make out and would look at again, with no
+  explanation. A strip of texture is not a picture. A slice left over from the
+  piece is not a picture.
+- It is not an icon, a logo or an emblem: nothing small, centred and alone on
+  blank paper.
+- Its top 5 mm, the first 40 rows, must hold when the rows under them are
+  hidden.
+- What it shows must make sense: a thing lies, stands, hangs or casts its
+  shadow as it would.
+
+JUDGMENT
+- Find an idea worth making before anything is drawn. Consider directions that
+  differ in kind: another idea, another visual language. Not three versions of
+  the first thought.
+- Decide composition, proportion, rhythm, scale, contrast, density, empty space
+  and texture on purpose. Every part needs a reason to be there.
+- Neither sparseness nor richness is a virtue. Choose what the idea needs.
+- The commonest failure is the polite pattern: even, balanced, pleasant, and
+  like a thousand others. It offends no one and no one keeps it. A piece needs
+  a reason to be looked at twice: a tension, a surprise, a risk taken.
+- Use the whole range the medium has: mass against line, large against small,
+  near against far, crowded against empty, order against its breaking, solid
+  black against bare paper.
+- No house style. Two books get the same kind of picture only if they are the
+  same kind of book.
+- Do not mistake minimalism for sophistication, complexity for craft, or
+  symbolism for depth. Do not spend effort on explaining. A strong piece
+  survives the removal of its explanation.
+
+THE MARKS
+- A mark carries feeling through its density, its spacing, its direction and
+  its weight.
+- Density makes light, depth and weight. Where dots or lines thin out, the
+  paper comes through as light; where they gather, they darken to black.
+- Spacing and direction make motion and pressure. Lines that crowd are
+  pressed; lines that open are released; lines that bend show what bends them.
+- A line need not keep one width. Where lines curve or wind, a stroke may
+  swell, taper and thin as a hand would, and be expressive.
+- An even texture says nothing. Where a pattern changes, thickens, breaks or
+  stops is where the eye goes. Decide where that is.
+- Marks made by a process look alive. Marks placed one by one at even steps
+  look made by a machine. Decide what makes the marks before you write them.
+
+THE MATERIAL
+- One ink. A dot is black or white, 8 dots to the millimetre. Grey exists only
+  as a texture: stipple, hatching, a field of dots.
+- Print runs darker than the screen. A dot texture darker than half tone fuses
+  to black. Light textures hold. Solid black prints solid and strong.
+- The finest line that prints well is 2 dots wide. A lone dot is faint.
+- Lines that run across the column, left to right, need a gap of 2 dots between
+  them to stay apart. Lines that run down it stay apart with a gap of 1 dot. A
+  white line cut into black needs 2 dots to stay open.
+- The column is tall, narrow and small. Judge it at 31 mm wide, not enlarged.
+- The paper is thin and cheap, and the print fades in a few years.
+
+THE MEDIUM
+You write a program in JavaScript that draws the column dot by dot. The program
+is a list of statements. It may use the language, Math, and these and nothing
+else:
+  W, H                      the column: 248 dots wide and H tall. (0, 0) is the
+                            top left corner of the head.
+  head                      56: rows 0 to 55 are the head.
+  plate.top, plate.bottom   the rows the title and the author cover. Nothing
+                            drawn there is printed. The piece is the rows from
+                            plate.bottom to H.
+  ink(on)                   true: what follows draws black (the start).
+                            false: what follows draws white, to cut into black.
+  dot(x, y)                 one dot
+  line(x0, y0, x1, y1, w)   a line w dots wide (2 if left out)
+  path(points, w, closed)   lines through [[x, y], ...]. w may be a function of
+                            the place along the path, from 0 to 1, for a stroke
+                            that swells and tapers.
+  smooth(points, closed)    the points of a smooth curve through the given
+                            points, to hand to path or fill
+  arc(cx, cy, r, a0, a1)    the points of a circle, or of the part of it from
+                            angle a0 to a1 (radians)
+  fill(points)              a filled shape
+  disc(x, y, r)             a filled circle
+  rect(x, y, w, h)          a filled rectangle
+  mask(shape, outside)      from now on draw only inside shape: a list of
+                            points, or a function (x, y) that is true inside.
+                            With outside true, draw only outside it. mask()
+                            ends it.
+  hatch(spacing, angle, w)  parallel lines over the whole field, spacing dots
+                            apart, at angle (radians), w dots wide. Use mask
+                            to hold them to a shape.
+  tone(f, grain)            a texture of scattered dots. f is a number or a
+                            function (x, y), from 0 (none) to 1 (solid).
+                            grain is the size of one dot of the texture, 2 if
+                            left out. It draws in the current ink.
+  get(x, y)                 true where the field is black now
+  rand()                    0 to 1. The same sequence at every run and on
+                            both faces.
+  noise(x, y, n)            smooth, -1 to 1, changes over about one unit. n
+                            picks another field of noise (0 if left out).
+  wander(x, y, o)           the points of a line that wanders as a living
+                            thing does, from (x, y). o may give: steps (400),
+                            step (2 dots), heading (radians), turn (how much
+                            it turns, 0.12), seed, toward ([x, y]) and pull
+                            (how hard it is drawn there, 0.04). Hand the
+                            points to stroke or path.
+  follow(angle, x, y, o)    the points of a line that follows a direction
+                            field: angle(x, y) in radians. o: steps, step.
+  contours(f, n, w)         lines along the levels of f(x, y), which runs from
+                            0 to 1: n lines, w dots wide. They crowd where f
+                            changes fast, open where it changes slowly, and
+                            bend as f bends.
+  stroke(points, w, gap)    a line laid over what is drawn: it first cuts a
+                            white channel gap dots wide (2) on each side, so
+                            where it crosses other lines it passes over them.
+                            w may be a function of the place along it, 0 to
+                            1. It leaves the ink black.
+  swell(a, b), taper(a, b)  widths for a stroke: from a to b and back to a;
+                            from a to b.
+  inside(points)            a test that is true inside the shape. both(f, g),
+                            either(f, g) and not(f) combine tests. Hand a test
+                            to mask.
+  shade(shape, f, grain)    tone(f, grain) held to one shape.
+There is no text: no letters and no numerals. The program must finish in two
+seconds: one or two passes over every dot of the column with light arithmetic,
+or about a million steps of a simulation. It may be 8000 characters long.
+
+Program whatever the idea needs. What is interesting as mathematics is not
+thereby good as a picture.

@@ -1,0 +1,23 @@
+You are standing in for a language model inside a pipeline that makes bookmark artwork, so the pipeline's author can see what a model makes of its brief. Follow the steps exactly. Read no file other than the ones named here, and do not look at the repository or at any other file in the folders.
+
+Folder for your files: <repo>/data/bookmark-lab/2026-12-11/trial-haiku4
+Tools (run them from <repo>):
+  ART=1 DATABASE_URL= node <repo>/data/bookmark-lab/2026-12-11/kit3/face3.mjs "<title>" "<author>" <program.js> [more.js ...]
+      for the artwork: runs each program and writes <program>.png (the whole front at real dots, with the title and author set over it) and prints what was measured.
+  DATABASE_URL= node <repo>/data/bookmark-lab/2026-12-11/kit3/face3.mjs "<title>" "<author>" <program.js> [more.js ...]
+      for the head: the same, and also writes <program>-tip.png (the top 8 mm alone, three times enlarged: what shows on a closed book).
+  node <repo>/data/bookmark-lab/2026-12-11/kit3/sheet.mjs <out.png> <a.png> <b.png> ...
+      puts whole fronts side by side, lettered A, B, C in the order given.
+
+The book: g5: "Frankenstein" by Mary Shelley.
+
+0. As a reader, before any idea: write g5-book.md, your sheet of the book: 15 to 20 things this book is made of, each in a line or two with what it carries for a reader. Say only what you are sure of; mark anything you are not sure of. Give numbers only if you are sure of them. Mark [ENDING] anything that gives away how the book ends. No pictures yet.
+1. Read <repo>/data/bookmark-lab/2026-12-11/kit3/brief-art.txt. That is the whole brief for the artwork. As the designer, working from your book sheet: write three directions that differ in kind, each as a program for the piece: g5-A.js, g5-B.js, g5-C.js. Write all three WITHOUT running anything first. In g5-ideas.md write one line for each: what makes someone look twice at it.
+2. Run the three with the artwork tool (ART=1). If one fails to run, fix the fault and run it again, once. Make a sheet: sheet.mjs g5-sheet1.png g5-A.png g5-B.png g5-C.png. View the sheet and each picture.
+3. As the art director: set your own notes aside and judge as a demanding, independent art director who has only the book's title and the pictures. A tame, polite or generic piece fails, and so does a piece that needs its explanation or a part used as it comes, without being made for this book. Which is the strongest as an object for this book? Or is none good enough? Name plainly what is weak in it.
+   As the designer: revise the chosen one to answer the art director, or write a new direction if all three were refused: g5-r1.js. It may change as deeply as it needs, even its point of view. Run it, make g5-sheet2.png of the pick beside r1, view it. As the art director: which is better, and what is still weak?
+   Revise again, always: g5-r2.js, from the better one. Run it, make g5-sheet3.png of the better one beside r2, view it. As the art director: choose the one to keep.
+4. The head. Read <repo>/data/bookmark-lab/2026-12-11/kit3/brief-head.txt. Make two heads for the kept piece, two different answers: copy the kept program to g5-h1.js and g5-h2.js and change each so it draws its head (the piece below the title must stay as it is). Run both with the head tool (no ART), make g5-sheet4.png of h1 beside h2, and view each g5-hN-tip.png.
+   As the art director: first ask of each head whether it is related to the piece, so that a reader who sees both sees one object, by running on where that suits the piece or by a clear relation. A head that could sit on any piece fails, however good it is alone. Then whether it is a picture in its own right on a closed book. Choose one, and say what is weak.
+5. Copy the chosen head's program to g5-final.js and run the head tool on it. Write g5.json: {"word": "ONE ENGLISH NOUN IN CAPITALS naming what the piece is about", "kept": "A, B, C, r1 or r2", "head": "h1 or h2", "headWhat": "one sentence: what the head is and how it relates to the piece", "why": "one sentence", "gradePiece": "would a reader keep the piece: yes or no, and why", "gradeHead": "would they keep the head: yes or no, and why"}.
+6. Reply in plain text, short: the three directions in one line each; the pick and what was weak; what each revision changed; the two heads and the choice; the grades.
