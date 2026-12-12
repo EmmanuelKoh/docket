@@ -5,7 +5,11 @@
 // Nothing is printed, and no database or store is touched.
 //
 //   node scripts/bookmark-eval.mjs [--books dune,oms] [--model gemini-4-hydrogen]
-//     [--thinking medium] [--limit 2] [--wait 240] [--label baseline]
+//     [--thinking medium] [--limit 2] [--wait 240] [--look] [--label baseline]
+//
+// --look turns on the designer's second look: it sees what its programs
+// drew and fixes them before the art director chooses, and the same for
+// the head.
 //
 // It asks for the Gemini key at the start, without showing it, and keeps
 // it only in this process: use a key of a project on the free tier, and
@@ -211,7 +215,7 @@ async function counted(req) {
 // ---- one Generate, as the page runs it ----
 
 async function generate(title, author) {
-  const config = { title, author, direction: '', geminiModel: model, thinking };
+  const config = { title, author, direction: '', geminiModel: model, thinking, ...(args.includes('--look') ? { look: 'on' } : {}) };
   const ctx = { llm: { generateObject: counted }, log: line => log(`  ${line}`) };
   const steps = [];
   let state = {};
@@ -317,7 +321,7 @@ function versionsSheet(file, title, state) {
 
 // ---- the run ----
 
-console.log(`${picked.length} ${picked.length === 1 ? 'book' : 'books'} on ${model}, designer thinking ${thinking}, up to ${waitMs / 1000} s a call, limit ${limit} dollars.`);
+console.log(`${picked.length} ${picked.length === 1 ? 'book' : 'books'} on ${model}, designer thinking ${thinking}${args.includes('--look') ? ', with the second look' : ''}, up to ${waitMs / 1000} s a call, limit ${limit} dollars.`);
 console.log(`Writing to ${path.relative(process.cwd(), out)}/`);
 const results = [];
 for (const key of picked) {

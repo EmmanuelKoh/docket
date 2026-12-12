@@ -1099,6 +1099,113 @@ describe('the bookmark module', () => {
     });
   });
 
+  it('with the second look on, the designer sees its own drawings and its head and fixes them before they are judged', async () => {
+    const looked = { ...config, look: 'on' };
+    const FIXED =
+      'for (var k = 0; k < 20; k++) line(20, 40 + k * 28, 228, 30 + k * 30, 3);';
+    const HEAD_FIXED = `${STRIP} rect(150, 4, 40, 20);`;
+    const seen: Req[] = [];
+    generateObject.mockImplementation(async (req: Req) => {
+      seen.push(req);
+      const shape = Object.keys(req.schema.shape);
+      if (shape.includes('directions')) return { directions: DIRECTIONS };
+      if (shape.includes('fixes')) {
+        return {
+          fixes: [
+            {
+              direction: 1,
+              seen: 'The lines run off the right edge.',
+              program: FIXED,
+            },
+            { direction: 3, seen: 'Nothing wrong.', program: DOTS }, // the same: no change
+            { direction: 2, seen: 'Broken.', program: BROKEN }, // cannot draw: undone
+            { direction: 9, seen: 'No such.', program: LINES },
+          ],
+        };
+      }
+      if (shape.includes('changed')) {
+        return {
+          changed: true,
+          seen: 'The sun is lost at the edge.',
+          program: HEAD_FIXED,
+        };
+      }
+      if (shape.includes('runs')) return { runs: false, program: STRIP };
+      if (shape.includes('choice')) {
+        return {
+          reviews: ['a', 'b', 'c'],
+          choice: 1,
+          good: true,
+          weak: 'Fine.',
+          change: 'None.',
+        };
+      }
+      return { source: '', word: '', idea: '', program: MASS };
+    });
+    const steps = await generate({}, looked);
+    expect(steps.map((s) => s.note).slice(0, 3)).toEqual([
+      'Drew 3 directions. Looking at them again.',
+      'Drew 3 directions. Choosing one.',
+      'Chose MEMORY. Revising it.',
+    ]);
+    expect(steps.map((s) => s.note)).toContain(
+      'Made the head. Looking at it again.',
+    );
+
+    // the look: all three programs, the pictures, and the order to keep the idea
+    const look = seen.find((r) => 'fixes' in r.schema.shape) as Req;
+    expect(look.images).toHaveLength(3);
+    expect(look.prompt).toContain(
+      `Direction 1: MEMORY (Level lines that drift.) Picture 1.`,
+    );
+    expect(look.prompt).toContain(LINES);
+    expect(look.prompt).toContain('Keep the idea and the word.');
+    expect(look.thinking).toBe('medium');
+
+    // the art director sees the fixed first direction, the others as they were
+    const pick = seen.find((r) => 'choice' in r.schema.shape) as Req;
+    expect(pick.images?.[0].data).toBe(
+      toPng(await draw(FIXED), 2).split(',')[1],
+    );
+    expect(pick.images?.[1].data).toBe(
+      toPng(await draw(MASS), 2).split(',')[1],
+    );
+    const pieces = steps.at(-1)?.state.current.pieces;
+    expect(pieces[0]).toMatchObject({
+      id: 'd1',
+      program: FIXED,
+      seen: 'The lines run off the right edge.',
+    });
+    expect(pieces[1]).toMatchObject({ id: 'd2', program: MASS });
+    expect(pieces[1].seen).toBeUndefined();
+    expect(pieces[2].seen).toBeUndefined();
+    expect(choices({ state: steps.at(-1)?.state }).items[0].remarks).toContain(
+      'Designer, on looking again: The lines run off the right edge.',
+    );
+
+    // the head: seen with the piece, fixed, and drawn again
+    const headLook = seen.find((r) => 'changed' in r.schema.shape) as Req;
+    expect(headLook.images).toHaveLength(2);
+    expect(headLook.prompt).toContain(`This program draws it:\n\n${STRIP}`);
+    expect(steps.at(-1)?.state.current.heads[0]).toMatchObject({
+      program: HEAD_FIXED,
+      seen: 'The sun is lost at the edge.',
+    });
+    expect(steps.at(-1)?.data?.back_head).toBe(
+      toPng(mirrored(await draw(HEAD_FIXED, { h: HEAD_H }))),
+    );
+
+    // without the switch: no look, as before
+    generateObject.mockReset();
+    llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
+    await generate();
+    expect(
+      calls().some(
+        (r) => 'fixes' in r.schema.shape || 'changed' in r.schema.shape,
+      ),
+    ).toBe(false);
+  });
+
   it('revises once even when the art director calls the first pick good', async () => {
     llm({
       verdicts: [verdict(3, true), verdict(1, true, 'Nothing.')],

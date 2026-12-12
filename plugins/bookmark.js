@@ -336,6 +336,20 @@ const Directions = z.object({
   })).describe('Three directions that differ in kind.'),
 });
 const Program = z.object({ program: z.string().describe(PROGRAM) });
+// The designer's second look at its own directions: only those it changed.
+const Looked = z.object({
+  fixes: z.array(z.object({
+    direction: z.number().describe('The number of the direction you changed.'),
+    seen: z.string().describe('What you saw in its picture that you did not mean, in one plain sentence.'),
+    program: z.string().describe(PROGRAM),
+  })).describe('Only the directions you changed. Leave out a direction that is right as it is.'),
+});
+// The designer's second look at its head.
+const HeadLooked = z.object({
+  changed: z.boolean().describe('True if you changed the program.'),
+  seen: z.string().describe('What you saw in the picture that you did not mean, in one plain sentence, or that it is as you meant.'),
+  program: z.string().describe(`${PROGRAM} The same program if you changed nothing.`),
+});
 // A revision of a piece. It carries the piece's source, word and idea, or
 // new ones when the designer replaces the idea.
 const Revision = z.object({
@@ -519,6 +533,9 @@ const settings = config => ({
   direction: String(config.direction ?? '').trim().slice(0, 300),
   models: String(config.geminiModel ?? '').split(',').map(m => m.trim()).filter(Boolean).slice(0, 4),
   ...thinkingOf(config.thinking),
+  // The designer looks at what its programs drew and fixes them before
+  // anyone judges them (a test switch, off unless set to "on").
+  look: String(config.look ?? '').trim().toLowerCase() === 'on',
 });
 // The thinking levels that every Gemini of the list takes. The designer's
 // is the owner's setting (`thinking`). The art director and the head think
@@ -559,8 +576,8 @@ const drawn = v => Boolean(v.bits);
 const waiting = v => !v.bits && !v.failed;
 // What stays of a version when the work on it is over.
 const stored = v => (isHead(v)
-  ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}), ...(v.review ? { review: v.review } : {}) }
-  : { id: v.id, word: v.word, idea: v.idea, ...(v.source ? { source: v.source } : {}), program: v.program, bits: v.bits, ...(v.review ? { review: v.review } : {}) });
+  ? { id: v.id, for: v.for, program: v.program, bits: v.bits, ...(v.runs ? { runs: true } : {}), ...(v.review ? { review: v.review } : {}), ...(v.seen ? { seen: v.seen } : {}) }
+  : { id: v.id, word: v.word, idea: v.idea, ...(v.source ? { source: v.source } : {}), program: v.program, bits: v.bits, ...(v.review ? { review: v.review } : {}), ...(v.seen ? { seen: v.seen } : {}) });
 
 // One LLM call, by the first of the slip's models the provider lets this
 // key use. A model it refuses (an id it does not know, or one the key has
@@ -765,16 +782,29 @@ async function headBackOf(head, place, log) {
 }
 
 // Draw what is written and not yet drawn, while there is time.
-async function drawPending({ ctx, cur, started }) {
+async function drawPending({ ctx, cur, started, set }) {
   for (const v of [...cur.pieces, ...(cur.heads ?? [])]) {
     if (!waiting(v) || Date.now() - started > DRAW_BY_MS) continue;
     const t = Date.now();
     Object.assign(v, isHead(v) ? await attemptHead(v, byId(cur, v.for), cur) : await attempt(v.program, ART_H));
     ctx.log(`drew ${v.id} ${v.word ?? 'the head'} in ${Date.now() - t} ms${v.failed ? `: ${v.failed}` : ''}`);
+    // A fix made on a second look that does not draw, or prints worse, is
+    // undone: the version is what it was before the look.
+    if (v.before && (v.failed || (v.problems?.length ?? 0) > (v.before.problems?.length ?? 0))) {
+      ctx.log(`! the fix of ${v.id} is undone: ${v.failed ?? v.problems.join(' ')}`);
+      const { before } = v;
+      for (const key of ['bits', 'problems', 'failed']) delete v[key];
+      Object.assign(v, Object.fromEntries(Object.entries(before).filter(([, value]) => value !== undefined)));
+      v.seen = '';
+    }
+    delete v.before;
   }
   if (cur.stage === 'head') {
     const head = cur.heads?.[0];
-    if (head && drawn(head)) {
+    if (head && drawn(head) && set?.look && !head.looked) {
+      delete cur.repair;
+      cur.stage = 'headlook';
+    } else if (head && drawn(head)) {
       delete cur.repair;
       cur.stage = 'back';
     } else if (head?.failed) {
@@ -929,6 +959,17 @@ function artRequest(set, piece, { verdict, repair } = {}) {
   };
 }
 
+// The designer's instruction for a second look at its own drawings. The
+// trials that made the samples worked this way: the designer drew, looked
+// at the picture, and drew again before anyone judged it.
+const LOOK = `Look at each picture as it will be: 31 mm wide in a reader's hand, printed
+on thermal paper. Compare it with what you meant. Where the picture is not what
+you meant, or a part of it was not decided, change the program: a form in the
+wrong place or of the wrong size, a line that broke, ran off or fused with the
+next, a texture that turned to flat grey, a part that is empty or crowded
+without your choosing it. Keep the idea and the word. Leave a direction that is
+right as it is.`;
+
 // The next stage that needs the LLM, if its drawings are ready.
 async function think(job) {
   const { set, cur } = job;
@@ -952,6 +993,41 @@ async function think(job) {
       .slice(0, 3)
       .map((d, n) => ({ id: `d${n + 1}`, ...d }));
     if (!cur.pieces.length) throw new Error('The model wrote no program. Generate again.');
+    cur.stage = set.look ? 'look' : 'pick';
+    return;
+  }
+
+  if (cur.stage === 'look') {
+    if (cur.pieces.some(waiting)) return; // the next request goes on drawing
+    const shown = cur.pieces.filter(drawn);
+    const listed = cur.pieces.map((p, n) => [
+      `Direction ${n + 1}: ${p.word} (${p.idea})${drawn(p) ? ` Picture ${shown.indexOf(p) + 1}.` : ` It did not draw: ${p.failed}`}`,
+      drawn(p) ? cannotPrint(p) : '',
+      p.program,
+    ].filter(Boolean).join('\n')).join('\n\n---\n\n');
+    const reply = await ask(job, {
+      schema: Looked,
+      thinking: set.thinking,
+      images: shown.map(picture),
+      prompt: [
+        BRIEF,
+        MEDIUM,
+        book,
+        `These are your directions, each with its program. ${shown.length === 1 ? 'One picture follows' : `${shown.length} pictures follow, in order`}: what the programs draw, the field at two pixels to a dot.`,
+        listed,
+        LOOK,
+        'Return only the directions you changed, each as its whole program.',
+      ].join('\n\n'),
+    });
+    for (const fix of Array.isArray(reply?.fixes) ? reply.fixes : []) {
+      const piece = cur.pieces[Math.round(Number(fix?.direction)) - 1];
+      const program = programOf(fix);
+      if (!piece || !program || program === piece.program) continue;
+      piece.before = { program: piece.program, bits: piece.bits, problems: piece.problems, failed: piece.failed };
+      piece.seen = text(fix?.seen, 300);
+      piece.program = program;
+      for (const key of ['bits', 'problems', 'failed']) delete piece[key];
+    }
     cur.stage = 'pick';
     return;
   }
@@ -1039,6 +1115,37 @@ async function think(job) {
     return;
   }
 
+  if (cur.stage === 'headlook') {
+    const best = byId(cur, cur.best);
+    const head = cur.heads?.[0];
+    const place = setting({ title: set.title, author: set.author, word: best.word });
+    const reply = await ask(job, {
+      schema: HeadLooked,
+      thinking: set.least || set.thinking,
+      images: [picture(best), picture(head)],
+      prompt: [
+        HEAD_BRIEF,
+        HEAD_MEDIUM,
+        book,
+        `The piece is ${best.word} (${best.idea}).${best.source ? ` ${fromBook(best)}` : ''} The first picture is the piece, its field at two pixels to a dot. On the front, the piece's field begins ${place.front - FACE.head} rows under the foot of the head's strip.`,
+        `The second picture is the head your program drew, at four pixels to a dot. It is ${kindOf(head)}. This program draws it:\n\n${head.program}`,
+        cannotPrint(head),
+        LOOK.replace('Keep the idea and the word. Leave a direction that is\nright as it is.', 'Keep what the head shows. Leave it as it is if it is right.').replace('31 mm wide in a reader\'s hand', '31 mm wide and 7 mm tall at the top of a closed book'),
+        'Return the whole program.',
+      ].filter(Boolean).join('\n\n'),
+    });
+    const program = programOf(reply);
+    head.looked = true;
+    head.seen = text(reply?.seen, 300);
+    if (reply?.changed === true && program && program !== head.program) {
+      head.before = { program: head.program, bits: head.bits, problems: head.problems };
+      head.program = program;
+      for (const key of ['bits', 'problems', 'failed']) delete head[key];
+    }
+    cur.stage = 'head';
+    return;
+  }
+
   if (cur.stage === 'head') {
     if (cur.heads?.some(waiting)) return; // the next request goes on drawing
     const best = byId(cur, cur.best);
@@ -1052,7 +1159,9 @@ async function think(job) {
 // What the status line says of where Generate stands.
 function noteOf(cur) {
   if (cur.slow) return 'Gemini was slow. Trying again with less thinking.';
+  if (cur.stage === 'look') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Looking at them again.`;
   if (cur.stage === 'pick') return cur.pieces.some(waiting) ? 'Drawing the directions.' : `Drew ${cur.pieces.filter(drawn).length} directions. Choosing one.`;
+  if (cur.stage === 'headlook') return 'Made the head. Looking at it again.';
   if (cur.stage === 'revise') return `Chose ${byId(cur, cur.best).word}. Revising it.`;
   if (cur.stage === 'judge') return 'Revised. Judging the revision.';
   if (cur.stage === 'head') return cur.repair ? 'The head did not draw. Mending it.' : 'Making the head.';
@@ -1397,7 +1506,7 @@ export function choices({ state }) {
       label: labelOf(p.id),
       caption: p.word,
       status: p.id === r.best ? 'Kept' : p.id === r.picked ? 'Chosen' : '',
-      ...(p.source || p.review ? { remarks: [p.source ? `From the book: ${p.source}` : '', p.review ? `Art director: ${p.review}` : ''].filter(Boolean) } : {}),
+      ...(p.source || p.review || p.seen ? { remarks: [p.source ? `From the book: ${p.source}` : '', p.seen ? `Designer, on looking again: ${p.seen}` : '', p.review ? `Art director: ${p.review}` : ''].filter(Boolean) } : {}),
       image: toPng(dotsOf(p)),
       shown: `${r.run}.${p.id}` === on.art?.ref,
       ...(several ? { group: `Generate ${r.run}` } : {}),
@@ -1406,7 +1515,7 @@ export function choices({ state }) {
       id: `${r.run}.${h.id}`,
       label: labelOf(h.id),
       status: h.runs ? 'Runs on' : '',
-      ...(h.review ? { remarks: [`Art director: ${h.review}`] } : {}),
+      ...(h.review || h.seen ? { remarks: [h.seen ? `Designer, on looking again: ${h.seen}` : '', h.review ? `Art director: ${h.review}` : ''].filter(Boolean) } : {}),
       image: toPng(dotsOf(h)),
       height: HEAD_H,
       shown: `${r.run}.${h.id}` === on.head?.ref,
