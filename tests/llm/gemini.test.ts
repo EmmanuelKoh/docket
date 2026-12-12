@@ -240,6 +240,29 @@ describe('classifyMessage request', () => {
     expect(used).toHaveLength(2);
   });
 
+  it('a caller may wait longer than the default, and the message gives its own wait', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const schema = z.object({ ok: z.boolean() });
+      stubGemini(() => geminiReply({ ok: true }));
+      await generateObject({ schema, prompt: 'Wait.', timeoutMs: 240_000 });
+      await generateObject({ schema, prompt: 'Wait.' });
+      expect(timeout.mock.calls).toEqual([[240_000], [45_000]]);
+
+      vi.stubGlobal('fetch', async () => {
+        throw new DOMException(
+          'The operation was aborted due to timeout',
+          'TimeoutError',
+        );
+      });
+      await expect(
+        generateObject({ schema, prompt: 'Wait.', timeoutMs: 240_000 }),
+      ).rejects.toThrow('Gemini timed out after 240s');
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('a per-call model overrides GEMINI_MODEL in the URL', async () => {
     const calls = stubGemini(() =>
       geminiReply({ is_task: false, confidence: 0.9, tasks: [] }),

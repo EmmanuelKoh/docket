@@ -5,13 +5,19 @@
 // Nothing is printed, and no database or store is touched.
 //
 //   node scripts/bookmark-eval.mjs [--books dune,oms] [--model gemini-4-hydrogen]
-//     [--thinking medium] [--limit 2] [--label baseline]
+//     [--thinking medium] [--limit 2] [--wait 240] [--label baseline]
 //
 // It asks for the Gemini key at the start, without showing it, and keeps
 // it only in this process: use a key of a project on the free tier, and
 // run the script in your own terminal, not through a chat. A key in the
 // environment (GEMINI_API_KEY) is never used, so a paid key exported in a
 // shell cannot be spent by mistake; --key-from-env uses it on purpose.
+//
+// Each call may take --wait seconds (240 when left out). The slip on the
+// server stops a call after 45, and then thinks less for the rest of the
+// work: the test waits longer so that it measures the drawing, not the
+// clock. A call that Google refuses for demand (503) or for its limit per
+// minute (429) is asked again after a pause.
 //
 // The cost is counted from the tokens Gemini reports for each call, at the
 // model's paid price. The run stops when the count reaches --limit dollars
@@ -45,6 +51,7 @@ const model = option('model', 'gemini-4-hydrogen');
 const thinking = option('thinking', 'medium');
 const limit = Number(option('limit', '2'));
 const label = option('label', 'run').replace(/[^a-z0-9-]/gi, '');
+const waitMs = Math.round(Number(option('wait', '240')) * 1000);
 // US dollars for a million tokens: input, then output with thinking.
 const PRICES = {
   'gemini-4-hydrogen': [1.5, 7.5],
@@ -54,6 +61,10 @@ const PRICES = {
 };
 if (!PRICES[model]) {
   console.error(`no price known for ${model}. Use: ${Object.keys(PRICES).join(', ')}`);
+  process.exit(1);
+}
+if (!(waitMs >= 10_000)) {
+  console.error('--wait must be at least 10 seconds');
   process.exit(1);
 }
 if (!(limit > 0)) {
@@ -143,6 +154,7 @@ async function counted(req) {
     try {
       const reply = await generateObject({
         ...req,
+        timeoutMs: waitMs,
         onUsage: (used) => {
           req.onUsage?.(used);
           spent.input += used.input;
@@ -158,10 +170,11 @@ async function counted(req) {
       spent.ms += Date.now() - started;
       if (/timed out/.test(err.message)) spent.slow += 1;
       log(`call ${spent.calls} failed after ${Date.now() - started} ms: ${err.message.slice(0, 300)}`);
-      // The free tier's limit per minute: wait and ask again. Its limit per
-      // day does not pass by waiting, so three refusals in a row end the run.
-      if (/^Gemini 429\b/.test(err.message) && attempt < 3) {
-        console.log('  Gemini asks to slow down; waiting a minute.');
+      // Google's demand (503) and the free tier's limit per minute (429):
+      // wait and ask again. A limit per day does not pass by waiting, so
+      // three refusals in a row end the run.
+      if (/^Gemini (429|503)\b/.test(err.message) && attempt < 3) {
+        console.log(`  Gemini ${err.message.slice(7, 10)}: ${/^Gemini 503/.test(err.message) ? 'too busy' : 'too many requests'}; waiting a minute.`);
         await wait(65_000);
         continue;
       }
@@ -280,7 +293,7 @@ function versionsSheet(file, title, state) {
 
 // ---- the run ----
 
-console.log(`${picked.length} ${picked.length === 1 ? 'book' : 'books'} on ${model}, designer thinking ${thinking}, limit ${limit} dollars.`);
+console.log(`${picked.length} ${picked.length === 1 ? 'book' : 'books'} on ${model}, designer thinking ${thinking}, up to ${waitMs / 1000} s a call, limit ${limit} dollars.`);
 console.log(`Writing to ${path.relative(process.cwd(), out)}/`);
 const results = [];
 for (const key of picked) {
