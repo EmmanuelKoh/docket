@@ -222,6 +222,9 @@ async function generate(title, author) {
       last = await bookmark.prepare({ config, state, ctx, resume: step > 0 });
       state = last.state;
       data = last.data ?? data;
+      // Every step's work goes to disk at once: whatever happens later,
+      // each program written and each piece drawn so far is kept.
+      fs.writeFileSync(path.join(out, `state-${title.split(' ')[0].toLowerCase()}-${step + 1}.json`), `${JSON.stringify(state, null, 1)}\n`);
       steps.push(last.note ?? '');
       console.log(`  ${last.note ?? '(no note)'}`);
       if (!last.more) break;
