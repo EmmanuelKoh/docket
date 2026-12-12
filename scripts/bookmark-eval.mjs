@@ -216,14 +216,21 @@ async function generate(title, author) {
   const steps = [];
   let state = {};
   let last;
-  for (let step = 0; step < 16; step++) {
-    last = await bookmark.prepare({ config, state, ctx, resume: step > 0 });
-    state = last.state;
-    steps.push(last.note ?? '');
-    console.log(`  ${last.note ?? '(no note)'}`);
-    if (!last.more) break;
+  let data;
+  try {
+    for (let step = 0; step < 16; step++) {
+      last = await bookmark.prepare({ config, state, ctx, resume: step > 0 });
+      state = last.state;
+      data = last.data ?? data;
+      steps.push(last.note ?? '');
+      console.log(`  ${last.note ?? '(no note)'}`);
+      if (!last.more) break;
+    }
+  } catch (err) {
+    // A Generate cut short keeps what it made so far, for the sheets.
+    return { state, data, steps, error: err };
   }
-  return { state, data: last?.data, steps };
+  return { state, data, steps };
 }
 
 // ---- pictures ----
@@ -328,6 +335,10 @@ for (const key of picked) {
   const result = { book: sample.title, key };
   try {
     const made = await generate(sample.title, sample.author);
+    if (made.error) {
+      result.error = made.error.message;
+      console.log(`  Stopped: ${made.error.message}`);
+    }
     const cur = made.state.current;
     const kept = cur?.pieces?.find(p => p.id === cur.best);
     Object.assign(result, {
