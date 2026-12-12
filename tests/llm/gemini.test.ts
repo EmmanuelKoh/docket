@@ -263,6 +263,39 @@ describe('classifyMessage request', () => {
     }
   });
 
+  it('reads an answer that comes in several parts, without the thoughts, and says why one was cut short', async () => {
+    const schema = z.object({ program: z.string() });
+    const json = JSON.stringify({ program: 'line(0, 0, W, H);' });
+    const reply = (parts: object[], finishReason = 'STOP') =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts }, finishReason }] }),
+        { status: 200 },
+      );
+    stubGemini(() =>
+      reply([
+        { text: 'Let me think.', thought: true },
+        { text: json.slice(0, 12) },
+        { thoughtSignature: 'abc' },
+        { text: json.slice(12) },
+      ]),
+    );
+    expect(await generateObject({ schema, prompt: 'Draw.' })).toEqual({
+      program: 'line(0, 0, W, H);',
+    });
+
+    for (const finish of ['MAX_TOKENS', 'RECITATION', 'SAFETY']) {
+      stubGemini(() => reply([{ text: json.slice(0, 20) }], finish));
+      await expect(generateObject({ schema, prompt: 'Draw.' })).rejects.toThrow(
+        `Gemini stopped before the end of its answer: ${finish}`,
+      );
+    }
+    // a reply with no finish reason is read as before
+    stubGemini(() => geminiReply({ program: 'dot(1, 1);' }));
+    expect(await generateObject({ schema, prompt: 'Draw.' })).toEqual({
+      program: 'dot(1, 1);',
+    });
+  });
+
   it('a per-call model overrides GEMINI_MODEL in the URL', async () => {
     const calls = stubGemini(() =>
       geminiReply({ is_task: false, confidence: 0.9, tasks: [] }),
