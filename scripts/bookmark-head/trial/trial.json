@@ -1,0 +1,86 @@
+[
+  {
+    "id": "g1",
+    "title": "The Old Man and the Sea",
+    "author": "Ernest Hemingway",
+    "word": "PERSEVERANCE",
+    "kept": "r2",
+    "head": "The head is the same line seen close where it bears on him, a laid cord dragged across the sacking on his shoulder, answering the hairline that runs out of the count far below.",
+    "why": "Eighty-four days kept by hand and a fifth stroke that will not stop is the book's stubbornness made into one gesture, and the sea it runs into is drawn by the same hand.",
+    "grade": {
+      "piece": "keep",
+      "head": "no",
+      "said": "One clear gesture with weight below; the tally grid is still polite. The head reads as stripes over a maze, not as the line on his shoulder."
+    }
+  },
+  {
+    "id": "g2",
+    "title": "Crime and Punishment",
+    "author": "Fyodor Dostoevsky",
+    "word": "DESCENT",
+    "kept": "r2",
+    "head": "The head is the first flight down from the garret at full size, its steps and iron rail cut by the edges, the near end of the stair that the piece follows down until it narrows to a crack.",
+    "why": "A Petersburg back stair falling away floor by floor, shut doors and one open a crack, holds the book's dread of being seen and its long fall better than any object from the crime itself.",
+    "grade": {
+      "piece": "keep",
+      "head": "no",
+      "said": "Specific and vertiginous; the light from the open door is lost. The head is a fragment at 23% ink, not a picture."
+    }
+  },
+  {
+    "id": "g3",
+    "title": "Norwegian Wood",
+    "author": "Haruki Murakami",
+    "word": "WELL",
+    "kept": "r2",
+    "head": "The head is the meadow over the well, close and bright, long grass leaning in the wind with nothing in it to warn you, so the closed book shows the surface and the open book shows what is under it.",
+    "why": "The well hidden in the meadow is the book's own image for the dark that sits beside ordinary life, and drawing it from inside, the light dying course by course, makes it felt rather than labelled.",
+    "grade": {
+      "piece": "keep",
+      "head": "keep",
+      "said": "The light dies course by course; the bottom third is solid black. The head has mass and wind and holds at 5 mm, but is a generic meadow until the book is opened."
+    }
+  },
+  {
+    "id": "h1",
+    "title": "Dune",
+    "author": "Frank Herbert",
+    "word": "SAND",
+    "kept": "r2",
+    "head": "A slip face in shadow filling the strip on the diagonal, with bare feet cut white into it going down: the trail of the piece seen at the scale of a foot.",
+    "why": "Of the three it was the only one with a real ground of mass and bare paper, and the revisions broke its stripes into crests and gave the head weight; the feet still do not read as feet.",
+    "grade": {
+      "piece": "no (C+)",
+      "head": "no (B-)",
+      "said": "A handsome sand pattern, still a stack of bands. The head has mass, but the feet read as pawns."
+    }
+  },
+  {
+    "id": "h2",
+    "title": "Designing Data-Intensive Applications",
+    "author": "Martin Kleppmann",
+    "word": "CLOCKS",
+    "kept": "r2",
+    "head": "The clocks' error intervals seen close, standing shoulder to shoulder across the strip, each notched at the time it believes, with one straight hairline of paper, the true instant, running through all of them.",
+    "why": "The clock field was the only one of the three that read as an object rather than a chart or a diagram, and the revisions made its drift and its failures visible and gave the head mass; the piece is still a texture with no form.",
+    "grade": {
+      "piece": "no (C)",
+      "head": "no (C+)",
+      "said": "A texture with no form. The head is a blunt bar at 60% ink and needs its note."
+    }
+  },
+  {
+    "id": "h3",
+    "title": "Mere Christianity",
+    "author": "C. S. Lewis",
+    "word": "DIMENSIONS",
+    "kept": "r2",
+    "head": "One cube too large for the strip, seen at its corner and turned so its faces are unequal: the next level up from the cubes that the piece's strokes and squares build into.",
+    "why": "It was the only direction with a reading that survives without its explanation (loose parts settling into a solid), and turning it so it builds and turning the head off its envelope-like symmetry made it the strongest object, though the tie to this book still needs the note.",
+    "grade": {
+      "piece": "no (C+)",
+      "head": "no (B-)",
+      "said": "The building reads, but nothing ties it to the book without the note. The head is a strong cube that could suit any book."
+    }
+  }
+]
