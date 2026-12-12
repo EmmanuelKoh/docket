@@ -12,6 +12,10 @@
 // run the script in your own terminal, not through a chat. A key in the
 // environment (GEMINI_API_KEY) is never used, so a paid key exported in a
 // shell cannot be spent by mistake; --key-from-env uses it on purpose.
+// --key-file reads the key from ~/.config/docket/gemini-free-key (or the
+// file named after it) in place of asking, so the test can run unattended.
+// It refuses a file that holds the same key as GEMINI_API_KEY: that one may
+// be paid.
 //
 // Each call may take --wait seconds (240 when left out). The slip on the
 // server stops a call after 45, and then thinks less for the rest of the
@@ -103,7 +107,26 @@ function promptHidden(question) {
   });
 }
 
-if (!args.includes('--key-from-env')) {
+if (args.includes('--key-file')) {
+  const named = args[args.indexOf('--key-file') + 1];
+  const file = named && !named.startsWith('--') ? named : path.join(process.env.HOME ?? '', '.config/docket/gemini-free-key');
+  let key = '';
+  try {
+    key = fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    console.error(`no key file at ${file}`);
+    process.exit(1);
+  }
+  if (!key) {
+    console.error(`the key file ${file} is empty`);
+    process.exit(1);
+  }
+  if (key === process.env.GEMINI_API_KEY) {
+    console.error(`the key in ${file} is the one in your shell (GEMINI_API_KEY), which may be paid: not used`);
+    process.exit(1);
+  }
+  process.env.GEMINI_API_KEY = key;
+} else if (!args.includes('--key-from-env')) {
   if (!process.stdin.isTTY) {
     console.error('no terminal to ask for the key on: run this in your own terminal');
     process.exit(1);
