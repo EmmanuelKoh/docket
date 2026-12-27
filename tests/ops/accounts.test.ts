@@ -304,6 +304,21 @@ describe('invite sign-up', () => {
     });
   });
 
+  it('two sign-ups at the same moment with one link make one account', async () => {
+    const { token } = await invitesCreate(admin(), {});
+    const addresses = [email(), email()];
+    const refusals = await Promise.all(
+      addresses.map((address) => signUp(token, { email: address })),
+    );
+    expect(refusals.filter((r) => r === null)).toHaveLength(1);
+    expect(refusals.find((r) => r !== null)).toMatchObject({
+      statusCode: 403,
+      body: { message: NO_ENTRY },
+    });
+    const made = await Promise.all(addresses.map(userRows));
+    expect(made.flat()).toHaveLength(1);
+  });
+
   it('without an open invite the refusal is the invite one, whatever else is wrong', async () => {
     const a = admin();
     const taken = email();

@@ -11,6 +11,7 @@ import { POST as takesRoute } from '@/app/api/tape/takes/route';
 import { userCaller } from '@/lib/ops/caller.js';
 import {
   tapeAttachAudio,
+  tapeAuthorizeUpload,
   tapeCreate,
   tapeGet,
   tapeList,
@@ -93,6 +94,40 @@ describe('tape.attachAudio', () => {
       audioUrl: own.url,
     });
     expect(attached.take.hasAudio).toBe(true);
+  });
+});
+
+describe("another account's take", () => {
+  it('takes no recording from a stranger, not even one the owner uploaded', async () => {
+    const owner = account();
+    const stranger = account();
+    const { take } = await save(owner);
+    const uploads = [
+      await upload(`tape/${owner.id}/${take.id}.wav`),
+      await upload(`tape/${stranger.id}/${take.id}.wav`),
+    ];
+    for (const { url } of uploads) {
+      const attached = tapeAttachAudio(stranger.caller, {
+        id: take.id,
+        audioUrl: url,
+      });
+      await expect(attached).rejects.toMatchObject({ name: 'OpError' });
+    }
+    expect((await tapeGet(owner.caller, { id: take.id })).take.hasAudio).toBe(
+      false,
+    );
+  });
+
+  it("gives a stranger no upload to the owner's path", async () => {
+    const owner = account();
+    const stranger = account();
+    const pathname = `tape/${owner.id}/take.wav`;
+    await expect(
+      tapeAuthorizeUpload(stranger.caller, { pathname }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(await tapeAuthorizeUpload(owner.caller, { pathname })).toMatchObject(
+      { addRandomSuffix: true },
+    );
   });
 });
 
