@@ -1,9 +1,10 @@
 // npm run sandbox: the dashboard on http://localhost:3400 with hot
 // reload, against a throwaway local store in data/sandbox (PGlite and the
-// json driver; no .env database, Redis, Blob or API key is used). A fresh
-// start makes an admin and seeds templates, jobs, a paired printer and
-// invites. A stand-in printer then polls like the ESP32 (/next every 5s,
-// /tick every 30s), so the printer reads Online and jobs print.
+// json driver; no .env database, Redis, Blob or API key is used, and
+// model.mjs plays the language model). A fresh start makes an admin and
+// seeds templates, jobs, a paired printer and invites. A stand-in printer
+// then polls like the ESP32 (/next every 5s, /tick every 30s), so the
+// printer reads Online and jobs print.
 //
 //   npm run sandbox                 fresh store, printer prints
 //   npm run sandbox -- --keep       keep the last store and sign-in

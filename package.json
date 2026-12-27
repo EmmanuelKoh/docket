@@ -11,6 +11,7 @@
     "start": "next start",
     "sandbox": "node scripts/sandbox/start.mjs",
     "sandbox:grammar": "node scripts/sandbox/grammar.mjs",
+    "sandbox:walk": "node scripts/sandbox/walk.mjs",
     "lint": "biome check .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
