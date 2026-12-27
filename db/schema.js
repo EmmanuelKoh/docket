@@ -82,10 +82,6 @@ export const verification = pgTable('verification', {
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
-// Invite-only signup. token is the url-safe secret in the invite link;
-// email, when set, pins the invite to one address. usedAt doubles as the
-// claim: sign-up atomically flips it (UPDATE ... WHERE used_at IS NULL)
-// so one link can never create two accounts.
 // A physical printer (or laptop agent) paired to an account. Rows are
 // born unclaimed by POST /pair (device sends its hardware id, gets a
 // short code to print); claiming from the dashboard sets ownerId + name;
@@ -129,8 +125,9 @@ export const deviceMember = pgTable(
 // ---- record stores (phase 4: Postgres as system of record) ----
 // Owner ids are plain text throughout (a user id, or the legacy owner).
 // The hot path never reads these tables: the print queue/lease, plugin
-// state, and due-index stay in Redis; large artifacts stay in Blob (the
-// *Url columns) or, for local dev without Blob, inline base64 (png/bytes).
+// state, and due-index stay in Redis. Large artifacts are in the artifact
+// store under the *Key columns (the *Url columns are the older form), or
+// inline base64 (png/bytes) for local jobs.
 
 export const template = pgTable(
   'template',
@@ -145,8 +142,9 @@ export const template = pgTable(
 );
 
 // Job metadata + debug record. Ids are job-N per owner, so the key is
-// composite. status is informational for listing — the Redis queue and
-// inflight lease stay authoritative while a job is live.
+// composite. The queue decides the order and the lease; a printer still
+// gets no job whose status is not 'queued' or 'inflight', and cancel and
+// requeue match on status. The local queue is the 'queued' rows.
 /** @typedef {{ mode: 'raster' | 'chunked', rotate: 0 | 180, flushCut: boolean, encoder: string }} JobEncoding */
 export const job = pgTable(
   'job',
@@ -167,7 +165,8 @@ export const job = pgTable(
     dataUrl: text('data_url'),
     pngUrl: text('png_url'),
     bytesUrl: text('bytes_url'),
-    // Artifact store keys; readers take key, then URL, then inline.
+    // Artifact store keys. Bytes: inline, then key, then URL. Page images:
+    // URL, then key.
     dataKey: text('data_key'),
     pngKey: text('png_key'),
     bytesKey: text('bytes_key'),
@@ -202,8 +201,8 @@ export const tapeTake = pgTable('tape_take', {
 
 // Plugin CONFIG truth (enabled/schedule/config). The full runtime record
 // (state, lastRun, due-index) lives in Redis, written on the hot tick
-// path; dashboard config writes land here first and mirror into the
-// Redis record, so a lost Redis can be re-seeded from this table.
+// path. Dashboard config writes go to the Redis record first and then
+// here, so a lost Redis can be re-seeded from this table.
 export const pluginConfig = pgTable(
   'plugin_config',
   {
@@ -217,9 +216,12 @@ export const pluginConfig = pgTable(
   t => [primaryKey({ columns: [t.ownerId, t.pluginId] })],
 );
 
-// createdBy/usedBy are plain text, not FKs: during the accounts
-// transition invites can be minted by the legacy owner, who has no user
-// row yet.
+// Invite-only signup. token is the url-safe secret in the invite link;
+// email, when set, pins the invite to one address. usedAt doubles as the
+// claim: sign-up atomically flips it (UPDATE ... WHERE used_at IS NULL)
+// so one link can never create two accounts. createdBy/usedBy are plain
+// text, not FKs: during the accounts transition invites can be minted by
+// the legacy owner, who has no user row yet.
 export const invite = pgTable('invite', {
   token: text('token').primaryKey(),
   email: text('email'),

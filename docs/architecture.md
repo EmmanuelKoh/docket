@@ -339,7 +339,7 @@ POST /nack -> nackJob   -> count the attempt, requeue front or back -> row queue
 
 `lib/queue/index.js` defines the `JobQueue` interface: `mintId`,
 `enqueue`, `hint`, `claim`, `done`, `requeue`, `withdraw`, `drop`,
-`countAttempt`, `attempts`, `forget`, `size` and `order`. The job store
+`countAttempt`, `attempts`, `size` and `order`. The job store
 composes it with the record. `STORE_DRIVER` picks the driver:
 
 - `redis` (hosted, `lib/queue/redis.js`): a list of waiting ids and a
@@ -682,8 +682,9 @@ exactly the dots the bytes print, and that a second render is identical.
 
 ### Change a contract
 
-- An op's input or output: edit its Zod schema. The typecheck flags
-  `app/` callers that no longer fit.
+- An op's input or output: edit the op, then search `app/` for its
+  callers. The typecheck does not flag most of them: `getDb()` returns
+  `any`, so many results reach the pages as `any`.
 - The job record: an additive migration (below), with the new field
   optional so old rows keep working, as `kind` (default `template`) and
   `encoding` (null) were added.

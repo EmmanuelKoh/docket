@@ -715,10 +715,9 @@ A tape deck at /tape: one machine body in the content column
 (`components/tape/tape-tool.tsx`, `app/(dashboard)/tape/tape-tool.css`).
 The Tape tool is a full-width workbench (as the Studio is). The body takes
 24px more at each side and 8px more at the top, so its edges are on the
-same lines as the bodies of the other pages. The canvases, the
-controller and the renderer are a contract. Do not edit
-`components/tape/tape-view.js`, `controller.js`, `store.ts`,
-`components/tape-renderer.js` or `/api/tape/print`.
+same lines as the bodies of the other pages. A change of style stays in
+`tape-tool.tsx` and `tape-tool.css`. `components/tape-renderer.js` makes
+the bytes that print, so a change there changes the receipt.
 
 The page shows ONE of three MODES and only the controls of that mode.
 No mode shows the controls of another mode grayed out.

@@ -231,8 +231,11 @@ math in `docs/store-costs.md` first.
 3. Put its templates in a `reference/*-templates.json` file.
 4. If you made a new templates file, add it to `SEED_TEMPLATE_FILES` in
    `lib/plugin-setup.js`.
-5. Reach the world outside DOCKET only through `ctx`. Biome forbids
-   imports from `lib/`, `db/`, Next.js and React in `plugins/`.
+5. Use the templates, the queue and the language model only through `ctx`.
+   Biome forbids imports from `lib/`, `db/`, Next.js and React in
+   `plugins/`. `ctx` has no fetch, so a plugin fetches its own feeds. Get
+   an address that an owner types with `fetchPublic` from
+   `render/image-guard.js`.
 6. Load heavy dependencies inside the code path that uses them, so that
    `/ingest` and the Slips pages stay light.
 
