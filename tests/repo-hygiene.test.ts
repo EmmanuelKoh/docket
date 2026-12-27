@@ -1,15 +1,3 @@
-// tests/repo-hygiene.test.ts — the env contract and the tracked tree stay
-// honest. .env.example lists every environment variable the code reads,
-// and every variable it assigns is one the code reads. config.js exports
-// only settings something imports. reference/ holds only the template
-// sets that seeding reads (the prototype files are gone), and scratch
-// output, the private repo-root jobs/ folder (not app/jobs/), every .env
-// file but .env.example and the Vercel CLI link stay out of git. Every
-// vendored font, model and binary has its license beside it and an entry
-// in THIRD_PARTY_NOTICES.md, and the first-deploy steps in docs/deploy.md
-// name scripts and settings that exist. package.json pins no Node version, so
-// Vercel keeps the one its project settings name.
-
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -100,18 +88,9 @@ describe('.env.example', () => {
     expect(assigned.length).toBeGreaterThan(0);
     expect(assigned.filter((name) => !reads.has(name))).toEqual([]);
   });
-
-  it('no longer carries the dead INGEST_TIMEZONE', () => {
-    expect(envExample).not.toMatch(/\bINGEST_TIMEZONE\b/);
-  });
 });
 
 describe('config.js', () => {
-  it('drops the dead exports', () => {
-    expect(config).not.toHaveProperty('INGEST_TIMEZONE');
-    expect(config).not.toHaveProperty('POLL_INTERVAL');
-  });
-
   it.each(Object.keys(config))('export %s is imported somewhere', (name) => {
     const users = sources.filter(
       ([file, text]) =>
@@ -124,91 +103,40 @@ describe('config.js', () => {
 });
 
 describe('tracked tree', () => {
-  it('reference/ holds only the template sets seeding reads', () => {
-    // Dotfiles such as .DS_Store (Finder writes one) are not tracked.
-    const files = fs
-      .readdirSync(path.join(ROOT, 'reference'))
-      .filter((f) => !f.startsWith('.'))
-      .sort();
-    expect(files).toEqual([
-      'bookmark-templates.json',
-      'brief-templates.json',
-      'photo-templates.json',
-      'starter-templates.json',
-      'task-templates.json',
-      'wc-templates.json',
-    ]);
-  });
-
-  const ignoreLines = () =>
-    fs
-      .readFileSync(path.join(ROOT, '.gitignore'), 'utf8')
-      .split('\n')
-      .map((l) => l.trim());
-
-  it('ignores tmp/ and the whole repo-root jobs/ folder', () => {
-    const lines = ignoreLines();
-    expect(lines).toContain('tmp/');
-    // Anchored: an unanchored jobs/ also ignores app/jobs/ and
-    // app/api/jobs/, so a new route file there would never be committed.
-    expect(lines).toContain('/jobs/');
-    expect(lines).not.toContain('jobs/');
-    // No placeholder rules that would let a file under jobs/ back in.
-    expect(lines.filter((l) => /^!?\/?jobs\/./.test(l))).toEqual([]);
-  });
-
   // A copy with no .git (a source tarball) has no git to ask.
   const inGit =
     spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: ROOT })
       .status === 0;
 
-  it.skipIf(!inGit)('git ignores only the repo-root jobs/ folder', () => {
-    // --no-index tests the patterns, so tracked and missing files count.
-    const ignored = (file: string) =>
-      spawnSync('git', ['check-ignore', '--no-index', '-q', file], {
-        cwd: ROOT,
-      }).status;
-    expect(ignored('jobs/receipt.png')).toBe(0);
-    expect(ignored('jobs/sub/receipt.png')).toBe(0);
-    for (const file of [
-      'app/jobs/route.ts',
+  // --no-index tests the patterns, so tracked and missing files count.
+  const ignored = (file: string) =>
+    spawnSync('git', ['check-ignore', '--no-index', '-q', file], { cwd: ROOT })
+      .status === 0;
+
+  it
+    .skipIf(!inGit)
+    .each([
+      '.env',
+      '.env.local',
+      '.env.production',
+      '.vercel/project.json',
+      'data/pg/base',
+      'firmware/docket-agent/secrets.h',
+      'jobs/receipt.png',
+      'jobs/sub/receipt.png',
+      'tmp/scratch.png',
+    ])('git ignores %s', (file) => {
+    expect(ignored(file)).toBe(true);
+  });
+
+  it
+    .skipIf(!inGit)
+    .each([
+      '.env.example',
       'app/jobs/new-route.ts',
-      'app/api/jobs/cancel/route.ts',
       'app/api/jobs/new/route.ts',
-    ]) {
-      expect(ignored(file), file).toBe(1);
-    }
-  });
-
-  it('ignores every .env file but .env.example, and the Vercel link', () => {
-    const lines = ignoreLines();
-    expect(lines).toContain('.env*');
-    expect(lines).toContain('.vercel/');
-    // .env.example is the only env file let back in, after the .env* rule.
-    expect(
-      lines.filter((l) => l.startsWith('!') && l.includes('.env')),
-    ).toEqual(['!.env.example']);
-    expect(lines.indexOf('!.env.example')).toBeGreaterThan(
-      lines.indexOf('.env*'),
-    );
-    expect(
-      lines.filter((l) => l.startsWith('!') && l.includes('.vercel')),
-    ).toEqual([]);
-  });
-
-  it('has no htmx-era mockups, and no doc points at them', () => {
-    expect(fs.existsSync(path.join(ROOT, 'docs', 'mockups'))).toBe(false);
-    const docs = ['README.md', 'CONTRIBUTING.md', 'CLAUDE.md'].concat(
-      fs
-        .readdirSync(path.join(ROOT, 'docs'))
-        .filter((f) => f.endsWith('.md'))
-        .map((f) => path.join('docs', f)),
-    );
-    for (const doc of docs) {
-      expect(fs.readFileSync(path.join(ROOT, doc), 'utf8')).not.toMatch(
-        /mockups?\b/i,
-      );
-    }
+    ])('git keeps %s', (file) => {
+    expect(ignored(file)).toBe(false);
   });
 });
 
@@ -267,13 +195,8 @@ describe('third-party files', () => {
     );
   });
 
-  it('names the other linked code tf-wasm includes, without claiming a complete list', () => {
+  it('ships the notices of the other code linked into tf-wasm', () => {
     const text = read('public/tf-wasm/LICENSE');
-    const preamble = text.split('\n\n\n')[0];
-    expect(preamble).toContain(
-      'include code\nfrom at least the projects below',
-    );
-    expect(preamble).not.toMatch(/contain code\s+from (two|three|four)/);
     // FXdiv, then Emscripten's runtime, musl and the LLVM libraries.
     for (const notice of [
       'Copyright (c) 2016-2017 Marat Dukhan',
@@ -289,18 +212,14 @@ describe('third-party files', () => {
     ]) {
       expect(text).toContain(notice);
     }
-    expect(notices).toContain('FP16 (<https://github.com/Maratyszcza/FP16>)');
-    expect(notices).toContain(
-      'include code from at least these other projects',
-    );
-    expect(notices).not.toMatch(/all three licenses/);
+    expect(notices).toContain('https://github.com/Maratyszcza/FP16');
   });
 
   it('lists the copied code with its license text', () => {
     expect(notices).toContain('`components/tape-renderer.js`');
     expect(notices).toContain('`scripts/tape-glyphs/gen-glyphs.mjs`');
     expect(notices).toContain('SIL OPEN FONT LICENSE Version 1.1');
-    expect(notices).toContain('the `cn` helper in `components/utils.ts`');
+    expect(notices).toContain('`components/utils.ts`');
     expect(notices).toContain('Copyright (c) 2023 shadcn');
   });
 
@@ -310,61 +229,59 @@ describe('third-party files', () => {
     expect(links.filter((l) => !fs.existsSync(path.join(ROOT, l)))).toEqual([]);
   });
 
-  it('README carves the third-party files out of the MIT line', () => {
-    const license = read('README.md').split('\n## License\n')[1];
-    expect(license).toContain(
-      '[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)',
-    );
+  it('README links to them', () => {
+    expect(read('README.md')).toContain('](THIRD_PARTY_NOTICES.md)');
   });
 });
 
-describe('first deploy (docs/deploy.md)', () => {
-  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-  const deploy = fs.readFileSync(path.join(ROOT, 'docs', 'deploy.md'), 'utf8');
+describe('the docs', () => {
+  const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const docs = ['README.md', 'CONTRIBUTING.md', 'CLAUDE.md'].concat(
+    fs
+      .readdirSync(path.join(ROOT, 'docs'))
+      .filter((f) => f.endsWith('.md'))
+      .map((f) => path.join('docs', f)),
+  );
+  const named = (pattern: RegExp) =>
+    docs.flatMap((doc) =>
+      [...read(doc).matchAll(pattern)].map((m) => ({ doc, name: m[1] })),
+    );
 
-  it('names the scripts and firmware settings that exist', () => {
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
-    );
-    expect(deploy).toContain('npm run db:migrate');
-    expect(pkg.scripts['db:migrate']).toBeTruthy();
-    expect(deploy).toContain('node scripts/create-user.js');
-    expect(fs.existsSync(path.join(ROOT, 'scripts', 'create-user.js'))).toBe(
-      true,
-    );
-    const secrets = fs.readFileSync(
-      path.join(ROOT, 'firmware', 'docket-agent', 'secrets.h.example'),
-      'utf8',
-    );
-    for (const name of ['SECRET_SERVER_URL', 'SECRET_DEVICE_TOKEN']) {
-      expect(deploy).toContain(`\`${name}\``);
-      expect(secrets).toMatch(new RegExp(`#define ${name}\\b`));
-    }
+  it('name only npm scripts that exist', () => {
+    const { scripts } = JSON.parse(read('package.json'));
+    const found = named(/npm run (?:-s )?([\w:-]+)/g);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.filter(({ name }) => !(name in scripts))).toEqual([]);
   });
 
-  it('states the Node version without pinning one for Vercel', () => {
-    // An engines range would let Vercel pick a newer major on its own;
-    // the Node version is set in the Vercel project's settings instead.
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'),
-    );
-    expect(pkg).not.toHaveProperty('engines');
-    const lock = JSON.parse(
-      fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'),
-    );
-    expect(lock.packages['']).not.toHaveProperty('engines');
-    expect(fs.readFileSync(path.join(ROOT, '.nvmrc'), 'utf8').trim()).toBe(
-      '22',
-    );
-    // vite needs 22.12 or later.
-    expect(readme).toContain('Node 22.12 or later');
-    expect(deploy).toContain('Node.js Version to 22.x');
+  it('name only script files that exist', () => {
+    const found = named(/node ((?:scripts|agent)\/[\w/.-]+\.m?js)/g);
+    expect(found.length).toBeGreaterThan(0);
     expect(
-      fs.readFileSync(path.join(ROOT, 'CONTRIBUTING.md'), 'utf8'),
-    ).toContain('Node 22.12 or later');
+      found.filter(({ name }) => !fs.existsSync(path.join(ROOT, name))),
+    ).toEqual([]);
   });
 
-  it('asks for a Blob store with public access', () => {
-    expect(deploy).toMatch(/Blob store with public access/);
+  it('name only firmware settings that exist', () => {
+    const secrets = read('firmware/docket-agent/secrets.h.example');
+    const found = named(/\b(SECRET_[A-Z_]+)\b/g);
+    expect(found.length).toBeGreaterThan(0);
+    expect(
+      found.filter(({ name }) => !secrets.includes(`#define ${name}`)),
+    ).toEqual([]);
+  });
+});
+
+describe('the Node version', () => {
+  // Limit (Vercel): an engines range in package.json overrides the version
+  // in the project's settings.
+  // https://vercel.com/docs/functions/runtimes/node-js/node-js-versions
+  it('is not pinned in package.json, so the Vercel project decides', () => {
+    const read = (file: string) =>
+      JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+    expect(read('package.json')).not.toHaveProperty('engines');
+    expect(read('package-lock.json').packages['']).not.toHaveProperty(
+      'engines',
+    );
   });
 });

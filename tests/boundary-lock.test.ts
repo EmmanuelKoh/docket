@@ -45,8 +45,9 @@ const config = JSON.parse(
 ) as { overrides: Override[] };
 
 function lockFor(includes: string[]): Options {
+  const files = (list: string[]) => [...list].sort().join();
   const override = config.overrides.find(
-    (o) => JSON.stringify(o.includes) === JSON.stringify(includes),
+    (o) => files(o.includes) === files(includes),
   );
   const options = override?.linter?.rules?.style?.noRestrictedImports?.options;
   if (!options) throw new Error(`no import lock for ${includes.join(', ')}`);

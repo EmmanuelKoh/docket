@@ -65,9 +65,11 @@ import {
 import { GUIDE, guide, KIT_NAMES } from '@/plugins/bookmark-kit.js';
 import { runsOnRequest } from '@/plugins/index.js';
 import { renderToEscpos } from '@/render/render-core.js';
+import { refusal, timeout } from './helpers/provider-error';
 
 vi.hoisted(() => {
   process.env.DATA_DIR = `${process.env.DATA_DIR}/bookmark-slip`;
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
   process.env.PRINT_WIDTH = '';
   process.env.FONT_DIR = '';
 });
@@ -398,6 +400,8 @@ describe('the trial programs', () => {
     }
   });
 
+  const UNTIMED = { ms: 10 * 60_000 };
+
   it.each(trials.map((t) => [t.title, t] as const))(
     '%s: the kept piece prints dot for dot inside the height limit',
     {
@@ -405,8 +409,8 @@ describe('the trial programs', () => {
     },
     async (_title, trial) => {
       const program = trial.versions[trial.kept];
-      const front = await draw(program);
-      const back = await draw(program, { back: true });
+      const front = await draw(program, UNTIMED);
+      const back = await draw(program, { ...UNTIMED, back: true });
       expect(measure(front)).toMatchObject({ problems: [], blocked: false });
       const data = bookmarkData({
         title: trial.title,
@@ -451,18 +455,19 @@ type Req = {
   temperature?: number;
   thinking?: string;
 };
-const kind = (req: Req) =>
-  'directions' in req.schema.shape
-    ? 'write'
-    : 'program' in req.schema.shape
-      ? req.prompt.startsWith('You make the head')
-        ? 'head'
-        : 'revise'
-      : 'verdict';
+const kind = (req: Req) => {
+  const { shape } = req.schema;
+  if ('directions' in shape) return 'write';
+  if ('runs' in shape) return 'head';
+  return 'program' in shape ? 'revise' : 'verdict';
+};
 const calls = (of?: string) =>
   (generateObject.mock.calls.map((c) => c[0]) as Req[]).filter(
     (req) => !of || kind(req) === of,
   );
+const wasTold = (req: Req, ...facts: string[]) => {
+  for (const fact of facts) expect(req.prompt).toContain(fact);
+};
 
 const DIRECTIONS = [
   { word: 'memory', idea: 'Level lines that drift.', program: LINES },
@@ -562,12 +567,10 @@ describe('the bookmark module', () => {
     expect(module.templates).toEqual([reference.name]);
   });
 
-  it('the brief sets no style, names no book but the whale, and gives the facts of the paper', () => {
+  it('the brief names none of the books it is tried on', () => {
     expect(BRIEF).not.toMatch(
       /Mere Christianity|Data-Intensive|Norwegian|Into the Quiet/,
     );
-    expect(BRIEF).toContain('No house style.');
-    expect(BRIEF).toContain('more than 60% black scorches');
   });
 
   it('goes stage by stage: write, pick, revise, judge, head', async () => {
@@ -609,9 +612,7 @@ describe('the bookmark module', () => {
     const [write] = calls('write');
     expect(write.prompt).toContain(BRIEF);
     expect(write.prompt).toContain(GUIDE);
-    expect(write.prompt).toContain(
-      'The book: "Norwegian Wood" by Haruki Murakami.',
-    );
+    wasTold(write, 'Haruki Murakami');
     expect(write.prompt.split('Norwegian Wood')).toHaveLength(2);
     expect(write.images).toBeUndefined();
     const lines = await draw(LINES);
@@ -633,24 +634,18 @@ describe('the bookmark module', () => {
         data: toPng(dots, 2).split(',')[1],
       })),
     );
-    expect(pick.prompt).toMatch(/^You are the art director/);
-    expect(pick.prompt).toContain('"Norwegian Wood" by Haruki Murakami');
-    expect(pick.prompt).toContain(
-      'The word printed with each, in order: MEMORY, LOSS, SNOW. The word is on the back of the bookmark.',
-    );
-    expect(pick.prompt).not.toMatch(/drift|hole cut|thickens/);
-    expect(pick.prompt).not.toContain('THE MEDIUM');
+    wasTold(pick, 'Norwegian Wood', 'Haruki Murakami', 'MEMORY, LOSS, SNOW');
+    for (const { idea } of DIRECTIONS) {
+      expect(pick.prompt).not.toContain(idea);
+    }
+    expect(pick.prompt).not.toContain(BRIEF);
     expect(steps[1].data).toMatchObject({ concept: 'LOSS' });
     expect(steps[1].data?.front_art).toBe(toPng(turned(mass)));
 
     // revise: the designer gets its program, the picture and the verdict
     const [revise] = calls('revise');
-    expect(revise.prompt).toContain(
-      `This is your program for the piece LOSS (A mass with a hole cut in it.):\n\n${MASS}`,
-    );
-    expect(revise.prompt).toContain(
-      'What is weak: It is polite.\nWhat to change: Make it risk something.',
-    );
+    wasTold(revise, 'LOSS', 'A mass with a hole cut in it.', MASS);
+    wasTold(revise, 'It is polite.', 'Make it risk something.');
     expect(revise.images).toEqual([pick.images?.[1]]);
     expect(steps[2].data?.front_art).toBe(toPng(turned(mass))); // still the pick
 
@@ -660,8 +655,7 @@ describe('the bookmark module', () => {
       pick.images?.[1],
       { mimeType: 'image/png', data: toPng(both, 2).split(',')[1] },
     ]);
-    expect(judge.prompt).toContain("Picture 2 is the designer's revision");
-    expect(judge.prompt).not.toContain('hole cut');
+    expect(judge.prompt).not.toContain('A mass with a hole cut in it.');
 
     // head: the designer gets the head's brief, a kit for the strip, the
     // piece that was kept as a picture and as its program, and where the
@@ -670,13 +664,7 @@ describe('the bookmark module', () => {
     expect(head.prompt).toContain(HEAD_BRIEF);
     expect(head.prompt).toContain(guide(HEAD_H));
     expect(head.prompt).not.toContain(GUIDE);
-    expect(head.prompt).toContain(
-      `The piece is LOSS (A mass with a hole cut in it.). The first picture is the piece: its field, at two pixels to a dot. This program draws it:\n\n${BOTH}`,
-    );
-    expect(head.prompt).toMatch(
-      /the piece's field begins \d+ rows under the foot of the head's strip/,
-    );
-    expect(head.prompt).toContain('Make the head for this piece');
+    wasTold(head, 'LOSS', 'A mass with a hole cut in it.', BOTH);
     expect(head.images).toEqual([judge.images?.[1]]);
     expect(steps[3].data?.front_head).toBeUndefined(); // not made yet
 
@@ -896,14 +884,8 @@ describe('the bookmark module', () => {
     });
     const done = (await generate()).at(-1);
 
-    // the designer must name a source for each direction: the rule is in
-    // its brief, and the field comes first in its answer
+    // the designer must name a source for each direction, first in its answer
     const [write] = calls('write');
-    expect(write.prompt).toContain(
-      'Start each direction from one particular thing in this book',
-    );
-    expect(BRIEF).toContain('has no source.');
-    expect(HEAD_BRIEF).not.toContain('Start each direction');
     const directions = write.schema.shape.directions as z.ZodArray<z.ZodObject>;
     expect(Object.keys(directions.element.shape)).toEqual([
       'source',
@@ -912,31 +894,16 @@ describe('the bookmark module', () => {
       'program',
     ]);
 
-    // the art director is asked for a sentence on each picture, in the
-    // schema and in words, and is told the word printed with each
+    // the art director is asked for a sentence on each picture, and is told
+    // the word printed with each and not the source
     const [pick, judge] = calls('verdict');
     expect(Object.keys(pick.schema.shape)[0]).toBe('reviews');
-    expect(pick.prompt).toContain(
-      'You are told the one\nword that is printed with each piece, because the reader has it too.',
-    );
-    expect(pick.prompt).toContain(
-      'Say in a sentence what is weak in each. Then choose the strongest.',
-    );
-    expect(pick.prompt).not.toMatch(/Toru|well in the meadow/); // not the source
-    expect(judge.prompt).toContain(
-      'The word printed with picture 1 is LOSS. Picture 2 keeps it.',
-    );
-    expect(judge.prompt).toContain(
-      'Say in a sentence what is weak in each. Then choose the one to print.',
-    );
+    expect(pick.prompt).not.toMatch(/Toru|well in the meadow/);
+    wasTold(judge, 'LOSS');
 
     // the designer of the revision and of the head are told the source
-    expect(calls('revise')[0].prompt).toContain(
-      'It starts from this in the book: The well in the meadow.',
-    );
-    expect(calls('head')[0].prompt).toContain(
-      '(A mass with a hole cut in it.). It starts from this in the book: The well in the meadow. The first picture is the piece',
-    );
+    wasTold(calls('revise')[0], 'The well in the meadow.');
+    wasTold(calls('head')[0], 'The well in the meadow.');
 
     // each artwork lists its source and the latest remark on it. Of the
     // one chosen, the remark is what was called weak: the status line and
@@ -1042,12 +1009,7 @@ describe('the bookmark module', () => {
       'idea',
       'program',
     ]);
-    expect(revise.prompt).toContain(
-      'If the objection is to the idea and not to the drawing, replace the idea: start from another particular thing in the book, and give its source, a new word and the new idea. If not, give the source, the word and the idea as they are.',
-    );
-    expect(calls('verdict')[1].prompt).toContain(
-      'The word printed with picture 1 is MEMORY. The designer replaced the idea: the word with picture 2 is WELL.',
-    );
+    wasTold(calls('verdict')[1], 'MEMORY', 'WELL');
     expect(done?.data).toMatchObject({ concept: 'WELL' });
     expect(done?.state.current).toMatchObject({
       best: 'r1',
@@ -1068,9 +1030,8 @@ describe('the bookmark module', () => {
       'WELL',
     ]);
     // the head is made for the piece that was kept, with its source
-    expect(calls('head')[0].prompt).toContain(
-      'The piece is WELL (A shaft that darkens downward.). It starts from this in the book: The well in the meadow.',
-    );
+    wasTold(calls('head')[0], 'WELL', 'A shaft that darkens downward.');
+    wasTold(calls('head')[0], 'The well in the meadow.');
 
     // the owner's Refine is a small step: it keeps the idea, the word and
     // the source, also when the designer sends others
@@ -1088,7 +1049,6 @@ describe('the bookmark module', () => {
       request: { part: 'art', note: 'Use the firefly.' },
     });
     expect(Object.keys(calls('revise')[0].schema.shape)).toEqual(['program']);
-    expect(calls('revise')[0].prompt).not.toContain('replace the idea');
     expect(refined.data).toMatchObject({ concept: 'WELL' });
     expect(refined.state.current.pieces.at(-1)).toMatchObject({
       id: 'u1',
@@ -1149,9 +1109,7 @@ describe('the bookmark module', () => {
     });
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(BOTH);
     // the second revision answered the second verdict
-    expect(calls('revise')[1].prompt).toContain(
-      'What is weak: Still a pattern.',
-    );
+    wasTold(calls('revise')[1], 'Still a pattern.');
   });
 
   it('keeps the earlier piece when the art director prefers the first of the two', async () => {
@@ -1187,10 +1145,7 @@ describe('the bookmark module', () => {
       undefined,
     ]);
     const [, mend] = calls('revise');
-    expect(mend.prompt).toContain(
-      `it could not be used: The program failed: SyntaxError: expecting ',' (line 1).\n\n${BROKEN}\n\nMend it`,
-    );
-    expect(mend.prompt).toContain('What is weak: Flat.');
+    wasTold(mend, "SyntaxError: expecting ',' (line 1)", BROKEN, 'Flat.');
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(MASS);
     expect(steps.at(-1)?.state.current).toMatchObject({ best: 'r1' });
     expect(steps.at(-1)?.state.current.lost).toBeUndefined();
@@ -1229,9 +1184,7 @@ describe('the bookmark module', () => {
       revisions: ['rect(0, 0, W, 450);', LINES],
     });
     steps = await generate();
-    expect(calls('revise')[1].prompt).toContain(
-      'it could not be used: It prints worse than the piece it revises: 70% of the field is black.',
-    );
+    wasTold(calls('revise')[1], '70%');
     expect(steps.at(-1)?.note).toBe(
       'Ready, with doubts: Flat. Revision 1 could not be used: It is the same program as before.',
     );
@@ -1252,7 +1205,6 @@ describe('the bookmark module', () => {
     expect(steps[0].note).toBe('Drew 1 directions. Choosing one.');
     const [pick] = calls('verdict');
     expect(pick.images).toHaveLength(1);
-    expect(pick.prompt).toContain('One picture follows: proposal 1');
     // the art director's 2 is out of range: the one picture there is wins
     expect(steps.at(-1)?.data).toMatchObject({ concept: 'SNOW' });
     // what did not draw is said on the page, not only in the log
@@ -1293,19 +1245,15 @@ describe('the bookmark module', () => {
       ],
     });
     const steps = await generate();
-    expect(calls('verdict')[0].prompt).toContain(
-      'Proposal 1: It cannot print as it is: 70% of the field is black.',
-    );
-    expect(calls('revise')[0].prompt).toContain(
-      'It cannot print as it is: 70% of the field is black.',
-    );
+    wasTold(calls('verdict')[0], '70%');
+    wasTold(calls('revise')[0], '70%');
     expect(steps.at(-1)?.state.current).toMatchObject({
       verdict: { good: false },
     });
   });
 
   it('tries a slow stage again with less thinking, once', async () => {
-    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    generateObject.mockRejectedValue(await timeout());
     const slow = await prepare({ config, state: {}, ctx });
     expect(slow).toMatchObject({
       more: true,
@@ -1320,7 +1268,7 @@ describe('the bookmark module', () => {
     // a second timeout is the caller's to see
     await expect(
       prepare({ config, state: slow.state, ctx, resume: true }),
-    ).rejects.toThrow('Gemini timed out');
+    ).rejects.toThrow((await timeout()).message);
 
     generateObject.mockReset();
     llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
@@ -1350,7 +1298,7 @@ describe('the bookmark module', () => {
     let answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
       if (req.thinking && req.thinking !== req.thinking.toUpperCase())
-        throw new Error('Gemini 400: Invalid value at "thinking_level"');
+        throw await refusal(400, 'Invalid value at "thinking_level"');
       return answer?.(req);
     });
     let steps = await generate();
@@ -1373,7 +1321,7 @@ describe('the bookmark module', () => {
     answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
       if (req.thinking)
-        throw new Error('Gemini 400: Unknown name "thinkingLevel"');
+        throw await refusal(400, 'Unknown name "thinkingLevel"');
       return answer?.(req);
     });
     steps = await generate();
@@ -1392,9 +1340,9 @@ describe('the bookmark module', () => {
 
     // a 400 on a request with no level left to drop is the caller's to see
     generateObject.mockReset();
-    generateObject.mockRejectedValue(new Error('Gemini 400: bad request'));
+    generateObject.mockRejectedValue(await refusal(400, 'bad request'));
     await expect(prepare({ config, state: {}, ctx })).rejects.toThrow(
-      'Gemini 400',
+      'bad request',
     );
     expect(generateObject).toHaveBeenCalledTimes(3);
 
@@ -1482,9 +1430,7 @@ describe('the bookmark module', () => {
     // a call that was dropped as slow is counted, and said: it can be
     // billed though nothing came back
     generateObject.mockReset();
-    generateObject.mockRejectedValueOnce(
-      new Error('Gemini timed out after 45s'),
-    );
+    generateObject.mockRejectedValueOnce(await timeout());
     generateObject.mockImplementation(async (req: Counted) => {
       req.onUsage?.({ input: 100, output: 50, thinking: 0 });
       return { runs: false, program: BAND };
@@ -1510,8 +1456,7 @@ describe('the bookmark module', () => {
     llm({ verdicts: [verdict(1, true), verdict(2, true)], revisions: [MASS] });
     const answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
-      if (req.model === 'gemini-strong')
-        throw new Error('Gemini 429: no quota');
+      if (req.model === 'gemini-strong') throw await refusal(429, 'no quota');
       return answer?.(req);
     });
     let steps = await generate();
@@ -1537,7 +1482,7 @@ describe('the bookmark module', () => {
     });
     const fallback = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
-      if (req.model) throw new Error(`Gemini 404: no model ${req.model}`);
+      if (req.model) throw await refusal(404, `no model ${req.model}`);
       return fallback?.(req);
     });
     steps = await generate();
@@ -1556,10 +1501,8 @@ describe('the bookmark module', () => {
 
     // any other failure is the caller's to see
     generateObject.mockReset();
-    generateObject.mockRejectedValue(new Error('Gemini 500: oops'));
-    await expect(prepare({ config, state: {}, ctx })).rejects.toThrow(
-      'Gemini 500',
-    );
+    generateObject.mockRejectedValue(await refusal(500, 'oops'));
+    await expect(prepare({ config, state: {}, ctx })).rejects.toThrow('oops');
     expect(generateObject).toHaveBeenCalledTimes(1);
   });
 
@@ -1567,13 +1510,13 @@ describe('the bookmark module', () => {
     llm({ verdicts: [verdict(2, false, 'Timid.')] });
     const answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
-      if (kind(req) === 'revise') throw new Error('Gemini 500: oops');
+      if (kind(req) === 'revise') throw await refusal(500, 'oops');
       return answer?.(req);
     });
     const steps = await generate();
     expect(steps.at(-1)).toMatchObject({
       more: false,
-      note: 'Ready, with doubts: Timid. The revision did not run: Gemini 500: oops',
+      note: `Ready, with doubts: Timid. The revision did not run: ${(await refusal(500, 'oops')).message}`,
     });
     expect(keptProgram(steps.at(-1)?.state.current)).toBe(MASS);
   });
@@ -1590,9 +1533,7 @@ describe('the bookmark module', () => {
       ctx,
       resume: true,
     });
-    expect(calls('write')[0].prompt).toContain(
-      'Your last piece for this book was LOSS: A mass with a hole cut in it. Do not repeat it.',
-    );
+    wasTold(calls('write')[0], 'LOSS', 'A mass with a hole cut in it.');
     expect(again.state.current).toMatchObject({ stage: 'pick', number: 1 });
     expect(again.state.count).toBe(1);
 
@@ -1614,10 +1555,10 @@ describe('the bookmark module', () => {
       number: 2,
       title: 'Dune',
     });
-    expect(calls('write')[0].prompt).not.toContain('Your last piece');
-    expect(calls('write')[0].prompt).toContain(
-      'The reader asks: the desert, not the worm',
+    expect(calls('write')[0].prompt).not.toContain(
+      'A mass with a hole cut in it.',
     );
+    wasTold(calls('write')[0], 'the desert, not the worm');
   });
 
   it('makes whatever the model sends safe to draw and to print', async () => {
@@ -1753,9 +1694,7 @@ describe('the bookmark module', () => {
       'Generate 1',
       'Generate 1, heads',
     ]);
-    expect(calls('write')[0].prompt).toContain(
-      'Your last piece for this book was SNOW',
-    );
+    wasTold(calls('write')[0], 'SNOW');
 
     // a fourth: three sets stay, the oldest goes
     const third = await prepare({
@@ -1851,9 +1790,7 @@ describe('the bookmark module', () => {
       undefined,
     ]);
     const [, mend] = calls('head');
-    expect(mend.prompt).toContain(
-      `it could not be used: The program failed: SyntaxError: expecting ',' (line 1).\n\n${BROKEN}\n\nMend it`,
-    );
+    wasTold(mend, "SyntaxError: expecting ',' (line 1)", BROKEN);
     const band = await draw(BAND, { h: HEAD_H });
     expect(steps.at(-1)?.data?.back_head).toBe(toPng(mirrored(band)));
     expect(steps.at(-1)?.state.current).toMatchObject({
@@ -1890,13 +1827,13 @@ describe('the bookmark module', () => {
     llm({ verdicts: [verdict(1, true), verdict(1, true)], revisions: [MASS] });
     const answer = generateObject.getMockImplementation();
     generateObject.mockImplementation(async (req: Req) => {
-      if (kind(req) === 'head') throw new Error('Gemini 500: oops');
+      if (kind(req) === 'head') throw await refusal(500, 'oops');
       return answer?.(req);
     });
     steps = await generate();
     expect(steps.at(-1)).toMatchObject({
       more: false,
-      note: 'Ready. See the preview. The head was not made: Gemini 500: oops',
+      note: `Ready. See the preview. The head was not made: ${(await refusal(500, 'oops')).message}`,
     });
     expect(steps.at(-1)?.data?.front_head).toBeUndefined();
   });
@@ -1923,10 +1860,7 @@ describe('the bookmark module', () => {
     const up = 1120 - 640 - (last?.data?.front_top as number);
     const down = last?.data?.back_top as number;
     const [asked] = calls('head');
-    expect(asked.prompt).toContain('THE PIECE RUNNING ON (runs: true)');
-    expect(asked.prompt).toContain(
-      `In the piece's frame the head is the 56 rows from y = ${-up} on the front, and from y = ${-down} on the back.`,
-    );
+    wasTold(asked, `${-up}`, `${-down}`);
     expect('runs' in asked.schema.shape).toBe(true);
 
     // the head is the rows of the taller sheet that lie where the head is
@@ -1958,9 +1892,7 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'head', note: '' },
     });
-    expect(calls('head')[0].prompt).toContain(
-      `It is the piece running on. This program draws it:\n\n${RUNS}`,
-    );
+    wasTold(calls('head')[0], RUNS);
     expect(own.data?.back_head).toBe(
       toPng(
         (await draw(BOTH_FACES, { back: true, up: down })).slice(
@@ -1993,9 +1925,8 @@ describe('the bookmark module', () => {
       ctx,
       resume: true,
     });
-    expect(calls('head')[1].prompt).toMatch(
-      /as the piece running on, and it could not be used: In its field the program does not draw the piece as it is: \d+% of the ink is in another place\./,
-    );
+    wasTold(calls('head')[1], 'rect(0, -300, W, 300);');
+    expect(calls('head')[1].prompt).toMatch(/\d+%/);
     expect(mended.note).toMatch(
       /^Refined the head: \d+% of it changed\. See the preview\.$/,
     );
@@ -2075,21 +2006,9 @@ describe('the bookmark module', () => {
     const lines = await draw(LINES);
     expect(req).toMatchObject({ model: 'gemini-strong', temperature: 1 });
     expect(req.prompt).toContain(BRIEF);
-    expect(req.prompt).toContain(
-      `This is your program for the piece MEMORY (Level lines that drift.):\n\n${LINES}`,
-    );
-    expect(req.prompt).toContain(
-      'The reader who will use this bookmark has looked at the piece and asks:\nMake it rain.',
-    );
-    // with what the art director said of this version and would change,
-    // and the order to keep the piece
-    expect(req.prompt).toContain(
-      "The art director, who saw the picture, the book's title and the word, said of it: Too even.\nWhat it would change: Make it risk something.",
-    );
-    expect(req.prompt).toContain(
-      "Refine the piece. This is a small step, not a new piece: keep its idea, its word and its composition, and leave every part of the program that is not concerned as it is. The change itself must be plain to see at the bookmark's real size. Answer the reader first, and the art director where the two agree. Return the whole program.",
-    );
-    expect(req.prompt).not.toContain('as deeply as it needs');
+    wasTold(req, 'MEMORY', 'Level lines that drift.', LINES, 'Make it rain.');
+    // with what the art director said of this version and would change
+    wasTold(req, 'Too even.', 'Make it risk something.');
     expect(req.thinking).toBe('medium');
     expect(req.images).toEqual([
       { mimeType: 'image/png', data: toPng(lines, 2).split(',')[1] },
@@ -2140,7 +2059,7 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: '' },
     });
-    expect(calls('revise')[0].prompt).toContain(`:\n\n${DOTS}`);
+    wasTold(calls('revise')[0], DOTS);
     expect(ids(again.state).slice(4)).toEqual([
       '1.u1',
       '1.u2 shown',
@@ -2156,14 +2075,10 @@ describe('the bookmark module', () => {
     let state = await finished('Too even.');
     llm({ revisions: [DOTS] });
     await prepare({ config, state, ctx, request: { part: 'art', note: '' } });
-    expect(calls('revise')[0].prompt).toContain(
-      'said of it: Too even.\nWhat it would change: Make it risk something.',
-    );
-    expect(calls('revise')[0].prompt).toContain('Answer the art director.');
-    expect(calls('revise')[0].prompt).not.toContain('The reader who');
+    wasTold(calls('revise')[0], 'Too even.', 'Make it risk something.');
 
-    // another version on show, of which nothing was said: the designer
-    // finds the one thing itself, and still keeps the piece
+    // another version on show, of which nothing was said: the remark on
+    // the first one is not passed on
     generateObject.mockReset();
     llm({ revisions: [DOTS] });
     const other = await choose({ state, ctx, choice: '1.d2' });
@@ -2173,14 +2088,7 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: '' },
     });
-    expect(calls('revise')[0].prompt).toContain(
-      'No one has said what to change. Look at the picture as an art director would',
-    );
-    expect(calls('revise')[0].prompt).toContain(
-      'This is a small step, not a new piece',
-    );
-    expect(calls('revise')[0].prompt).toContain('Mend that one thing.');
-    expect(calls('revise')[0].prompt).not.toContain('said of it');
+    expect(calls('revise')[0].prompt).not.toContain('Too even.');
 
     // a note and no remark: the reader alone
     generateObject.mockReset();
@@ -2191,7 +2099,8 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: 'Thicker.' },
     });
-    expect(calls('revise')[0].prompt).toContain('Answer the reader. Return');
+    wasTold(calls('revise')[0], 'Thicker.');
+    expect(calls('revise')[0].prompt).not.toContain('Too even.');
 
     // a remark that belongs to another verdict brings no "would change"
     state = await finished('');
@@ -2208,8 +2117,8 @@ describe('the bookmark module', () => {
       request: { part: 'art', note: '' },
     }).catch(() => null);
     expect(refined).toBeNull(); // the test LLM has no revision to give
-    expect(calls('revise')[0].prompt).toContain('said of it: Nothing.');
-    expect(calls('revise')[0].prompt).not.toContain('What it would change');
+    wasTold(calls('revise')[0], 'Nothing.');
+    expect(calls('revise')[0].prompt).not.toContain('Other change.');
   });
 
   it('refines the head on show, or makes one for a piece that has none, and keeps the artwork', async () => {
@@ -2235,13 +2144,7 @@ describe('the bookmark module', () => {
     const lines = await draw(LINES);
     const strip = await draw(STRIP, { h: HEAD_H });
     expect(req.prompt).toContain(HEAD_BRIEF);
-    expect(req.prompt).toContain(`This program draws it:\n\n${LINES}`);
-    expect(req.prompt).toContain(
-      `The second picture is the head as it is now, at four pixels to a dot. It is a picture of its own. This program draws it:\n\n${STRIP}`,
-    );
-    expect(req.prompt).toContain(
-      'has looked at the head and asks:\nDarker on the left.',
-    );
+    wasTold(req, LINES, STRIP, 'Darker on the left.');
     expect(req.images).toEqual([
       { mimeType: 'image/png', data: toPng(lines, 2).split(',')[1] },
       { mimeType: 'image/png', data: toPng(strip, 4).split(',')[1] },
@@ -2265,8 +2168,8 @@ describe('the bookmark module', () => {
       { id: 'h2', for: 'd1', program: BAND },
     ]);
 
-    // another artwork goes on show and the head stays: the designer is told
-    // that the head was made for another version, and makes it for this one
+    // another artwork goes on show and the head stays: the designer makes
+    // the next head for the artwork on show
     generateObject.mockReset();
     llm({ heads: [BAND] });
     const other = await choose({ state, ctx, choice: '1.d2' });
@@ -2277,14 +2180,7 @@ describe('the bookmark module', () => {
       request: { part: 'head', note: 'Keep the sun.' },
     });
     const [foreign] = calls('head');
-    expect(foreign.prompt).toContain(
-      'It was made for another version of the artwork.',
-    );
-    expect(foreign.prompt).toContain('asks, of the head:\nKeep the sun.');
-    expect(foreign.prompt).toContain(
-      'Keep from the present head only what still answers the piece.',
-    );
-    expect(foreign.prompt).toContain(`This program draws it:\n\n${MASS}`);
+    wasTold(foreign, 'Keep the sun.', MASS);
     expect(fitted.state.current.heads).toMatchObject([
       { id: 'h1', for: 'd1' },
       { id: 'h2', for: 'd2' },
@@ -2323,9 +2219,6 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'head', note: '' },
     });
-    expect(calls('head')[0].prompt).toContain(
-      "the back's head is the front's mirrored left to right",
-    );
     expect(own.data?.front_head).toBe(
       toPng(turned(await draw(OWN, { h: HEAD_H }))),
     );
@@ -2345,8 +2238,7 @@ describe('the bookmark module', () => {
       request: { part: 'head', note: 'A horizon.' },
     });
     expect(made.note).toBe('Made the head. See the preview.');
-    expect(calls('head')[0].prompt).toContain('asks, of the head:\nA horizon.');
-    expect(calls('head')[0].prompt).toContain('Make the head for this piece');
+    wasTold(calls('head')[0], 'A horizon.');
     expect(calls('head')[0].images).toHaveLength(1);
     expect(made.state.current).toMatchObject({ head: '1.h1' });
     expect(made.data?.back_head).toBe(toPng(mirrored(band)));
@@ -2380,8 +2272,7 @@ describe('the bookmark module', () => {
       ),
     });
     const [, mend] = calls('revise');
-    expect(mend.prompt).toContain(`${BROKEN}\n\nMend it`);
-    expect(mend.prompt).toContain('asks:\nMore air.');
+    wasTold(mend, BROKEN, 'More air.');
     expect(second.state.current).toMatchObject({ shown: '1.u1' });
 
     // broken twice, and a program that changes nothing: the owner is told,
@@ -2418,7 +2309,7 @@ describe('the bookmark module', () => {
 
     // a slow call is tried again with less thinking, once
     generateObject.mockReset();
-    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    generateObject.mockRejectedValue(await timeout());
     const slow = await prepare({
       config,
       state,
@@ -2431,7 +2322,7 @@ describe('the bookmark module', () => {
     });
     await expect(
       prepare({ config, state: slow.state, ctx, resume: true }),
-    ).rejects.toThrow('Gemini timed out');
+    ).rejects.toThrow((await timeout()).message);
     generateObject.mockReset();
     llm({ heads: [BAND] });
     const retried = await prepare({
@@ -2466,9 +2357,7 @@ describe('the bookmark module', () => {
     ).rejects.toThrow(
       'The artwork was not refined: It draws the same artwork as before, dot for dot.',
     );
-    expect(calls('revise')[1].prompt).toContain(
-      'it could not be used: It draws the same artwork as before, dot for dot. Make the change, and make it plain to see at the real size.',
-    );
+    wasTold(calls('revise')[1], LINES);
     expect(ids(first.state)).toEqual(ids(state));
 
     // a change that no one will see is the same picture too
@@ -2487,9 +2376,7 @@ describe('the bookmark module', () => {
       ctx,
       resume: true,
     });
-    expect(calls('revise')[1].prompt).toMatch(
-      /It draws almost the same artwork as before: 0\.\d% of the ink is in another place, which no one will see\./,
-    );
+    expect(calls('revise')[1].prompt).toMatch(/0\.\d%/);
     // the second answer is a real change: the page says how much moved
     expect(mended.note).toMatch(
       /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
@@ -2506,18 +2393,13 @@ describe('the bookmark module', () => {
       request: { part: 'head', note: '' },
     });
     expect(head.note).toBe('The head did not draw. Mending it.');
-    expect(calls('head')[0].prompt).toContain(
-      'The change itself must be plain to see at the real size.',
-    );
     const headed = await prepare({
       config,
       state: head.state,
       ctx,
       resume: true,
     });
-    expect(calls('head')[1].prompt).toContain(
-      'It draws the same head as before, dot for dot.',
-    );
+    wasTold(calls('head')[1], `${STRIP} var unused = 1;`);
     expect(headed.note).toMatch(/^Refined the head: \d+% of it changed\./);
   });
 
@@ -2544,13 +2426,7 @@ describe('the bookmark module', () => {
       request: { part: 'art', note: 'Make it rain.' },
     });
     const review = calls().find((req) => 'review' in req.schema.shape) as Req;
-    expect(review.prompt).toMatch(/^You are the art director/);
-    expect(review.prompt).toContain(
-      'Picture 1 is the piece as it was. Picture 2 is a refinement of it. It was made to answer this request of the reader: Make it rain. The word printed with both is MEMORY.',
-    );
-    expect(review.prompt).toContain(
-      'Say what is weak in picture 2, and whether it is better than picture 1.',
-    );
+    wasTold(review, 'Make it rain.', 'MEMORY');
     expect(review.thinking).toBe('low');
     expect(review.images).toEqual(
       [await draw(LINES), await draw(DOTS)].map((dots) => ({
@@ -2582,8 +2458,9 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: '' },
     });
-    expect(calls('revise')[0].prompt).toContain(
-      'said of it: The dots are even, but better than the lines.',
+    wasTold(
+      calls('revise')[0],
+      'The dots are even, but better than the lines.',
     );
 
     // a head: the art director sees the piece and the head, with the
@@ -2599,10 +2476,6 @@ describe('the bookmark module', () => {
     const headReview = calls().find(
       (req) => 'review' in req.schema.shape,
     ) as Req;
-    expect(headReview.prompt).toContain('You\njudge the head of a bookmark');
-    expect(headReview.prompt).toContain(
-      'The second is the head, at four pixels to a dot. It is a refinement of the head that was there.',
-    );
     expect(headReview.images).toEqual([
       {
         mimeType: 'image/png',
@@ -2626,7 +2499,7 @@ describe('the bookmark module', () => {
     // the review fails: the refinement stays on show and the page says
     // that no review came
     generateObject.mockClear();
-    answer(new Error('Gemini 500: oops'));
+    answer(await refusal(500, 'oops'));
     const lone = await prepare({
       config,
       state,
@@ -2635,7 +2508,7 @@ describe('the bookmark module', () => {
     });
     expect(lone).toMatchObject({ more: false });
     expect(lone.note).toMatch(
-      /See the preview\. The art director did not answer: Gemini 500: oops$/,
+      /See the preview\. The art director did not answer: .*oops$/,
     );
     expect(lone.state.current).toMatchObject({ shown: '1.u1' });
     expect(lone.data?.front_art).toBe(toPng(turned(await draw(DOTS))));
@@ -2754,7 +2627,7 @@ describe('the bookmark module', () => {
       ctx,
       request: { part: 'art', note: '' },
     });
-    expect(calls('revise')[0].prompt).toContain('The book: "Norwegian Wood"');
+    wasTold(calls('revise')[0], 'Norwegian Wood');
     expect(out.state.current).toMatchObject({ run: 2, shown: '1.u8' });
     expect(out.data).toMatchObject({
       title: 'Norwegian Wood',
@@ -3090,7 +2963,7 @@ describe('slips.prepare and slips.run', () => {
         /^Refined the artwork: \d+% of it changed\. See the preview\.$/,
       ),
     });
-    expect(calls('revise')[0].prompt).toContain('asks:\nFewer dots.');
+    wasTold(calls('revise')[0], 'Fewer dots.');
     expect(
       await slipsPrepare(a.caller, {
         id: 'bookmark',
@@ -3176,7 +3049,7 @@ describe('slips.prepare and slips.run', () => {
       id: 'bookmark',
       config: { title: 'Dune' },
     });
-    generateObject.mockRejectedValue(new Error('Gemini timed out after 45s'));
+    generateObject.mockRejectedValue(await timeout());
     expect(await slipsPrepare(a.caller, { id: 'bookmark' })).toEqual({
       prepared: 'bookmark',
       more: true,

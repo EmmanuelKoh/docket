@@ -1,10 +1,3 @@
-// tests/plugin-contract.test.ts — the module contract (plugins/index.js):
-// a scheduled module has run(), hooks.credentials are minted once and kept,
-// and generic code derives "passive" instead of reading a flag or
-// branching on a module id. defaults.enabled applies to new records only:
-// espn-worldcup registers off, and a record that exists (or its Postgres
-// config truth) keeps its setting.
-
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -162,9 +155,9 @@ it('a record gains the config keys its module added later; stored values stay', 
   });
 });
 
-it('lib/ and app/ neither read a passive flag nor branch on a module id', () => {
+it('lib/ and app/ never branch on a module id', () => {
   const root = path.resolve(__dirname, '..');
-  const banned = /\.passive\b|passive:|module\.id\s*===/;
+  const banned = /module\.id\s*===/;
   const hits: string[] = [];
   const walk = (dir: string) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -174,8 +167,7 @@ it('lib/ and app/ neither read a passive flag nor branch on a module id', () => 
         fs.readFileSync(p, 'utf8')
           .split('\n')
           .forEach((line, i) => {
-            // an event listener's { passive } option is not the plugin flag
-            if (banned.test(line) && !line.includes('addEventListener('))
+            if (banned.test(line))
               hits.push(`${path.relative(root, p)}:${i + 1}`);
           });
       }

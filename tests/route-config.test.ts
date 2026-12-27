@@ -1,14 +1,4 @@
-// tests/route-config.test.ts — route segment config stays in the route
-// file, where Next.js reads it, when a route becomes a thin adapter over
-// lib/. maxDuration = 60 covers renders and plugin runs; EXPECTED below
-// lists every route that needs a segment config. And next.config.mjs's file
-// tracing keys are picomatch globs: each must match the route it names,
-// or the route deploys without the files (an unescaped [...all] is a
-// character class that never matches).
-
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import nextConfig from '@/next.config.mjs';
 
@@ -26,27 +16,29 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-const ROOT = path.resolve(__dirname, '..');
-const MAX_DURATION = 'export const maxDuration = 60;';
-const FORCE_DYNAMIC = "export const dynamic = 'force-dynamic';";
+const RENDERS_FOR_A_MINUTE = {
+  '/tick': () => import('@/app/tick/route'),
+  '/ingest': () => import('@/app/ingest/route'),
+  '/jobs': () => import('@/app/jobs/route'),
+  '/preview': () => import('@/app/preview/route'),
+  '/api/templates/thumb': () => import('@/app/api/templates/thumb/route'),
+  '/api/slips/print-test': () => import('@/app/api/slips/print-test/route'),
+  '/api/slips/run': () => import('@/app/api/slips/run/route'),
+  '/api/slips/prepare': () => import('@/app/api/slips/prepare/route'),
+  '/api/slips/choose': () => import('@/app/api/slips/choose/route'),
+};
+const NEVER_CACHED = {
+  '/next': () => import('@/app/next/route'),
+  '/users': () => import('@/app/(dashboard)/users/page'),
+};
 
-const EXPECTED: Array<[string, string]> = [
-  ['app/tick/route.ts', MAX_DURATION],
-  ['app/ingest/route.ts', MAX_DURATION],
-  ['app/jobs/route.ts', MAX_DURATION],
-  ['app/preview/route.ts', MAX_DURATION],
-  ['app/api/templates/thumb/route.ts', MAX_DURATION],
-  ['app/api/slips/print-test/route.ts', MAX_DURATION],
-  ['app/api/slips/run/route.ts', MAX_DURATION],
-  ['app/api/slips/prepare/route.ts', MAX_DURATION],
-  ['app/api/slips/choose/route.ts', MAX_DURATION],
-  ['app/next/route.ts', FORCE_DYNAMIC],
-  ['app/(dashboard)/users/page.tsx', FORCE_DYNAMIC],
-];
-
-it.each(EXPECTED)('%s keeps `%s`', (file, line) => {
-  const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-  expect(source.split('\n').map((l) => l.trim())).toContain(line);
+it.each(
+  Object.entries(RENDERS_FOR_A_MINUTE),
+)('%s may run for 60 seconds', async (_, load) => {
+  expect((await load()).maxDuration).toBe(60);
+});
+it.each(Object.entries(NEVER_CACHED))('%s is never cached', async (_, load) => {
+  expect((await load()).dynamic).toBe('force-dynamic');
 });
 
 // Next.js matches each key against the entry's app path, e.g.
