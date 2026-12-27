@@ -523,7 +523,8 @@ export async function onMessage(envelope, { config, state, ctx }) {
 export const hooks = { credentials: [{ key: 'ingestToken', kind: 'token' }] };
 ```
 
-A plugin has `run`, `onMessage`, or both. It reaches the world outside
-DOCKET only through `ctx`. [architecture.md](architecture.md) ("Plugins")
+A plugin has `run`, `onMessage`, or both. It uses the templates, the queue
+and the language model only through `ctx`, and it fetches its own feeds.
+[architecture.md](architecture.md) ("Plugins")
 has the contract, `ctx`, registration and ticks.
 [CONTRIBUTING.md](../CONTRIBUTING.md) ("Add a plugin") has the steps.

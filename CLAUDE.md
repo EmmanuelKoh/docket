@@ -3,8 +3,9 @@
 A thermal-receipt platform. A hosted Next.js server (Vercel) renders
 Liquid + HTML templates into ESC/POS bytes. An ESP32 appliance polls for
 jobs and prints them on a Rongta RP850 over serial. Plugins print on a
-schedule (World Cup goals, a morning brief) or when a message arrives
-(texts forwarded to `/ingest`). A multi-user dashboard (invite-only
+schedule (World Cup goals, a morning brief), when a message arrives
+(texts forwarded to `/ingest`), or when the owner asks for a print (the
+Folded Bookmark). A multi-user dashboard (invite-only
 accounts, each with its own templates, plugins, queue and history;
 printers paired by a printed code) manages it all.
 `docs/architecture.md` describes the contracts in full.
@@ -18,10 +19,10 @@ polls `/next` every 5s -> serial -> printer -> `/ack`. The ESP32 also
 POSTs `/tick` every 30s, which runs its owners' due plugins. An idle
 `/next` or `/tick` reads one Blob flag per owner (plus a real claim once
 per safety window) and never Postgres. The only other timers are
-dashboard pages polling while open: the Queue list and the Studio's
-recent-jobs strip (`components/hooks/use-eased-poll.ts`: 3s while active,
-30s after two idle minutes, stopped after thirty, never in a hidden tab),
-and the Printer page every 3s while a pairing is pending.
+dashboard pages polling while open: the Queue list, and the Studio while
+it follows a print it sent (`components/hooks/use-eased-poll.ts`: 3s
+while active, 30s after two idle minutes, stopped after thirty, never in
+a hidden tab), and the Printer page every 3s while a pairing is pending.
 
 ## Code structure
 
@@ -37,8 +38,9 @@ and the Printer page every 3s while a pairing is pending.
   module credential (`lib/ops/identity.js`), or `systemCaller` in scripts.
 - New code: logic goes in an op. A route is a thin adapter,
   `json(() => op(caller, input))` (`app/_lib/http.ts`). A page calls ops
-  with `getCaller()`. A plugin reaches the world only through `ctx`.
-  `CONTRIBUTING.md` has the recipes.
+  with `getCaller()`. A plugin reaches DOCKET's stores, queue and model
+  only through `ctx`. It fetches its own feeds, because `ctx` has no
+  fetch. `CONTRIBUTING.md` has the recipes.
 - Boundary lock (`biome.json`): `app/` and `components/` import only
   `lib/ops/` and `lib/auth-client`, never other `lib/` files, `db/`,
   `render/`, `plugins/` or driver SDKs, and never `require()`. Only
