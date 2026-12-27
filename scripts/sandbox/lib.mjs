@@ -10,9 +10,11 @@ export const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname)
 export const STORE = path.join(REPO, 'data', 'sandbox');
 export const STATE_FILE = path.join(STORE, 'sandbox.json');
 export const LOG_FILE = path.join(STORE, 'server.log');
+const MODEL = new URL('./model.mjs', import.meta.url).href;
 
 /** Everything that could reach a real database, store or API is blanked:
- *  an empty value wins over .env (dotenv and Next leave set keys alone). */
+ *  an empty value wins over .env (dotenv and Next leave set keys alone).
+ *  The language model is played by model.mjs. */
 export function sandboxEnv({ base, secret }) {
   return {
     ...process.env,
@@ -26,7 +28,8 @@ export function sandboxEnv({ base, secret }) {
     KV_REST_API_URL: '',
     KV_REST_API_TOKEN: '',
     BLOB_READ_WRITE_TOKEN: '',
-    GEMINI_API_KEY: '',
+    GEMINI_API_KEY: 'sandbox',
+    NODE_OPTIONS: `--import ${MODEL}`,
     DEVICE_TOKEN: '',
     OWNER_ID: '',
     PRINTER_IP: '',

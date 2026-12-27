@@ -2,11 +2,13 @@
 // against the page grammar (docs/design-spec.md), at desktop and phone
 // width. Exits 1 if a page breaks a rule.
 //
-//   body   one machine body in the content column
+//   body   one machine body in the content column (History's pager is a
+//          second one)
 //   name   the engraved page name (or the DOCKET mark signed out) near the
 //          body's top, at its left
-//   lamp   an LED right of the name, on its row, in the body's right half
-//          (signed-out pages have no printer and skip it)
+//   lamp   an LED in the body's right half, on the row of the name or, where
+//          the name is under it, of the Back key. The Queue has its poll
+//          state there instead. Signed-out pages have no printer and skip it
 //   print  a red print key is the last key in its well, one per well
 //   wells  full-size key wells, and whether the last one sits at the
 //          body's foot (reported, not enforced: some tools carry two)
@@ -39,7 +41,7 @@ function measure(signedIn) {
   };
   const root = document.querySelector('main') || document.body;
   const bodies = [...root.querySelectorAll('.pk-body')].filter(
-    (b) => visible(b) && !b.parentElement.closest('.pk-body'),
+    (b) => visible(b) && !b.parentElement.closest('.pk-body, nav[aria-label="Pages"]'),
   );
   const first = bodies[0];
   const res = { body: bodies.length, name: false, lamp: !signedIn, print: true, wells: 0, foot: '-' };
@@ -48,11 +50,20 @@ function measure(signedIn) {
     const b = first.getBoundingClientRect();
     const n = name.getBoundingClientRect();
     res.name = n.left - b.left < b.width * 0.25 && n.top - b.top < 160;
-    const leds = [...first.querySelectorAll('.pk-led')].filter(visible);
-    res.lamp ||= leds.some((led) => {
-      const l = led.getBoundingClientRect();
-      const row = Math.abs(l.top + l.height / 2 - (n.top + n.height / 2)) < 18;
-      return row && l.left > n.right && l.left > b.left + b.width / 2;
+    const head = name.closest('.pk-plate-head') ?? first;
+    const middle = (r) => r.top + r.height / 2;
+    const back = [...head.querySelectorAll('a, button')]
+      .filter((el) => visible(el) && el.textContent.trim() === 'Back')
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.bottom <= n.top);
+    const rows = [n, ...back];
+    const state = [...head.querySelectorAll('.pk-led, .pk-engr--soft')].filter(
+      (el) => visible(el) && (el.matches('.pk-led') || /^(Updates every|Paused)/.test(el.textContent)),
+    );
+    res.lamp ||= state.some((el) => {
+      const l = el.getBoundingClientRect();
+      const beside = rows.some((r) => Math.abs(middle(l) - middle(r)) < 18 && l.left > r.right);
+      return beside && l.right > b.left + b.width / 2;
     });
   }
   for (const well of root.querySelectorAll('.pk-keys')) {

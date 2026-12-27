@@ -269,12 +269,17 @@ bring-up.
   throwaway store in `data/sandbox` (no `.env` database, Redis, Blob or
   API key), seeds an admin, templates, jobs, a paired printer and
   invites, and runs a stand-in printer (`-- --hold` keeps jobs waiting,
-  `-- --keep` reuses the last store). It prints the sign-in. Next allows
+  `-- --keep` reuses the last store). `scripts/sandbox/model.mjs` plays
+  the language model, so Generate, Refine and `/ingest` work; a new
+  request schema needs a reply there. It prints the sign-in. Next allows
   one `next dev` per folder: stop `npm run dev` first. Dev-only pages
   (404 in production): `/kit` shows every kit part in every state,
   `/compare?page=/queue&w=390` shows a page in light and dark side by
-  side. `npm run sandbox:grammar` checks every page against the page
-  grammar at desktop and phone width; `node scripts/sandbox/shoot.mjs
+  side. With the sandbox running, `npm run sandbox:walk` uses every tool
+  in a browser and checks what each action did (`-- tape` runs one step);
+  run it after a change to a page, and add a step for a new tool. It ends
+  with `npm run sandbox:grammar`, which checks every page against the
+  page grammar at desktop and phone width. `node scripts/sandbox/shoot.mjs
   <route> <out.png>` takes a signed-in screenshot.
 - Accounts: `DATABASE_URL= node scripts/create-user.js "Name" email`
   makes an admin (hidden password prompt; dev server stopped).
