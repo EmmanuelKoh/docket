@@ -1,7 +1,8 @@
 // tests/helpers/fake-hosted.ts — in-process stand-ins for the metered
 // hosted services, so a test can run STORE_DRIVER=redis with no network:
 //   Redis  @upstash/redis replaced by an in-memory client that logs every
-//          command (including both claim Lua scripts, run in JS)
+//          command, and runs the Lua scripts of lib/ as they are
+//          (./redis-lua.ts)
 //   Blob   @vercel/blob put/del write an in-memory map; fetchStub serves
 //          that map (flag and artifact reads) and throws for any other URL
 // The same fakes as tests/meter-budget.test.ts:24-297, which keeps its
@@ -26,6 +27,8 @@
 // State lives on globalThis, so a vi.resetModules() that re-imports this
 // file still sees the same store and call log. Test files run in separate
 // workers, so nothing leaks between files.
+
+import { evalRedisScript } from './redis-lua';
 
 // Mixed case on purpose: the store id comes from the token as written,
 // while URL parsing lowercases hosts. Code that compares hosts must too.
@@ -139,38 +142,30 @@ const decode = (raw: string | undefined) => {
   }
 };
 
-// Recognize the two Lua scripts by a line unique to each.
-const JOB_CLAIM_MARK = "redis.call('LPOP', KEYS[1])"; // lib/queue/redis.js CLAIM_LUA
-const DUE_CLAIM_MARK = "'LIMIT', 0, 20"; // lib/stores/plugins-redis.js CLAIM_DUE_LUA
-
-// CLAIM_LUA: requeue expired leases at the front, pop the next id, lease it.
-function claimJob(keys: string[], args: (string | number)[]) {
-  const [queueKey, inflightKey] = keys;
-  const now = Number(args[0]);
-  const lease = Number(args[1]);
-  const inflight = zsetOf(inflightKey);
-  for (const [id, score] of sortedZ(inflightKey)) {
-    if (score > now) continue;
-    inflight.delete(id);
-    listOf(queueKey).unshift(id);
-  }
-  const id = listOf(queueKey).shift();
-  if (id === undefined) return null;
-  inflight.set(id, now + lease);
-  return id;
-}
-
-// CLAIM_DUE_LUA: up to 20 ids due at `now`, each re-scored to now + lease.
-function claimDue(keys: string[], args: (string | number)[]) {
-  const now = Number(args[0]);
-  const lease = Number(args[1]);
-  const due = sortedZ(keys[0])
-    .filter(([, score]) => score <= now)
-    .slice(0, 20)
-    .map(([id]) => id);
-  for (const id of due) zsetOf(keys[0]).set(id, now + lease);
-  return due;
-}
+// The commands the scripts in lib/ send, as Redis takes them inside Lua.
+const inScript: Record<
+  string,
+  (...args: string[]) => string | number | string[] | null
+> = {
+  ZRANGEBYSCORE(key, min, max, limit, offset, count) {
+    if (min !== '-inf')
+      throw new Error(`fake Redis: ZRANGEBYSCORE from ${min}`);
+    const ids = sortedZ(key)
+      .filter(([, score]) => score <= Number(max))
+      .map(([id]) => id);
+    return limit
+      ? ids.slice(Number(offset), Number(offset) + Number(count))
+      : ids;
+  },
+  ZREM: (key, member) => (zsetOf(key).delete(member) ? 1 : 0),
+  ZADD(key, score, member) {
+    const added = zsetOf(key).has(member) ? 0 : 1;
+    zsetOf(key).set(member, Number(score));
+    return added;
+  },
+  LPUSH: (key, value) => listOf(key).unshift(value),
+  LPOP: (key) => listOf(key).shift() ?? null,
+};
 
 // A key past its expiry is gone, as Redis would have evicted it (Date.now,
 // so fake timers move it).
@@ -307,9 +302,14 @@ const commands = {
     return [...setOf(key)];
   },
   async eval(script: string, keys: string[], args: (string | number)[]) {
-    if (script.includes(JOB_CLAIM_MARK)) return claimJob(keys, args);
-    if (script.includes(DUE_CLAIM_MARK)) return claimDue(keys, args);
-    throw new Error('fake Redis: unknown Lua script');
+    return evalRedisScript(script, keys, args, (command, ...rest) => {
+      if (!inScript[command]) {
+        throw new Error(
+          `fake Redis: ${command} in a script is not implemented`,
+        );
+      }
+      return inScript[command](...rest);
+    });
   },
 };
 
