@@ -161,6 +161,52 @@ describe('printers.enterCode and printers.list', () => {
   });
 });
 
+describe('a code lasts 15 minutes', () => {
+  const MINUTE = 60_000;
+  const enteredAfter = async (
+    minutes: number,
+    code: string,
+    who: Awaited<ReturnType<typeof account>>,
+  ) => {
+    vi.useFakeTimers({ now: Date.now() + minutes * MINUTE, toFake: ['Date'] });
+    try {
+      return await printersEnterCode(who.caller, { code });
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const REFUSED = {
+    code: 'not_found',
+    message: 'code not recognized or expired',
+  };
+
+  it('when a printer prints it to be paired', async () => {
+    const owner = await account();
+    const late = await beginPairing(`hw-${randomUUID()}`);
+    await expect(enteredAfter(15.1, late.code, owner)).rejects.toMatchObject(
+      REFUSED,
+    );
+    const inTime = await beginPairing(`hw-${randomUUID()}`);
+    expect(await enteredAfter(14.9, inTime.code, owner)).toMatchObject({
+      device: { name: 'printer' },
+    });
+  });
+
+  it('when an owner makes it to share a printer', async () => {
+    const owner = await account();
+    const member = await account();
+    const { id } = await pairedPrinter(owner);
+    const late = await printersShare(owner.caller, { id });
+    await expect(enteredAfter(15.1, late.code, member)).rejects.toMatchObject(
+      REFUSED,
+    );
+    const inTime = await printersShare(owner.caller, { id });
+    expect(await enteredAfter(14.9, inTime.code, member)).toMatchObject({
+      joined: true,
+    });
+  });
+});
+
 describe('pairing a printer paired to another account', () => {
   const TAKEN =
     'This printer belongs to another account. Its owner can remove it on their Printer page.';
